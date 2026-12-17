@@ -30,13 +30,14 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <dialog id="mappings" aria-labelledby="mapping-title">
 <div class="bar"><h2 id="mapping-title">VC 转换</h2><form method="dialog"><button>关闭</button></form></div>
 <div class="side mapping-form">
-<p class="hint">多个输入映射到同一输出表示合并，同一输入映射到多个输出表示拆分。</p>
+<p class="hint" id="rule-help">多个输入映射到同一输出表示合并，同一输入映射到多个输出表示拆分。</p>
+<label class="field" id="direction-field" hidden>依赖方向<select id="direction"><option value="input_waits_output">输入等待输出</option><option value="output_waits_input">输出等待输入</option></select></label>
 <div class="cols"><label class="field">输入链路<select id="mapping-in"></select></label><label class="field">输出链路<select id="mapping-out"></select></label></div>
 <div class="cols"><label class="field">输入 VC<select id="mapping-in-vc"></select></label><label class="field">输出 VC<select id="mapping-out-vc"></select></label></div>
 <button id="mapping-add" class="primary">添加转换</button>
 <p id="mapping-status" class="hint" role="status"></p>
 <div class="mapping-records"><table aria-label="已配置的 VC 转换">
-<thead><tr><th scope="col">来自</th><th scope="col">输入 VC</th><th scope="col">发往</th><th scope="col">输出 VC</th><th scope="col">操作</th></tr></thead>
+<thead><tr><th scope="col">来自</th><th scope="col">输入 VC</th><th id="direction-heading" scope="col" hidden>依赖方向</th><th scope="col">发往</th><th scope="col">输出 VC</th><th scope="col">操作</th></tr></thead>
 <tbody id="mapping-list"></tbody>
 </table></div>
 </div>
@@ -228,6 +229,17 @@ function validate(model){
     links.set(link.id,link);
   }
   for(const router of model.routers){
+    if(router.dependencies!==undefined){
+      if(router.kind!=="endpoint"||!Array.isArray(router.dependencies))throw Error("依赖关系必须是端点上的数组");
+      const seen=new Set();
+      for(const rule of router.dependencies){
+        if(!validMapping(router,rule,links)||!["input_waits_output","output_waits_input"].includes(rule.direction))
+          throw Error("端点依赖的链路、通道或方向无效");
+        const key=rule.direction+mappingKey(rule);
+        if(seen.has(key))throw Error("端点依赖重复");
+        seen.add(key);
+      }
+    }
     if(router.vc_mappings===undefined)continue;
     if(!Array.isArray(router.vc_mappings))throw Error("VC 转换须为数组");
     const seen=new Set();
@@ -266,10 +278,12 @@ function pruneMappings(model){
   const links=new Map(model.links.map(link=>[link.id,link]));
   let removed=0;
   for(const router of model.routers){
-    if(!router.vc_mappings)continue;
-    const valid=router.vc_mappings.filter(rule=>validMapping(router,rule,links));
-    removed+=router.vc_mappings.length-valid.length;
-    router.vc_mappings=valid;
+    for(const field of ["vc_mappings","dependencies"]){
+      if(!router[field])continue;
+      const valid=router[field].filter(rule=>validMapping(router,rule,links));
+      removed+=router[field].length-valid.length;
+      router[field]=valid;
+    }
   }
   return removed;
 }
@@ -439,7 +453,7 @@ function render(){
       node.append(grip);
     }
     node.onclick=()=>{ if(!moved) selectRouter(router); moved=false; };
-    node.ondblclick=()=>{if(!connecting)openMappings(router);};
+    node.ondblclick=()=>{if(!connecting)openMappings(router,router.kind==="endpoint");};
     node.onpointerdown=event=>{
       if(connecting||event.button!==0) return;
       const resize=event.target===grip;
@@ -474,20 +488,33 @@ function renderDetails(){
   const router=routerAt(selected);
   $("details").hidden=!router;$("empty").hidden=!!router;$("remove").disabled=!router;
   $("router-title").textContent=router?nodeKind(router)+" "+router.id:"节点";
+  $("edit-dependencies").hidden=router?.kind!=="endpoint";
   if(!router) return;
   $("links").replaceChildren();
   for(const link of model.links.filter(link=>link.to===selected||link.from===selected)){
     const row=document.createElement("div");row.className="link";
     const label=document.createElement("span");label.textContent=linkLabel(link);
     const remove=document.createElement("button");remove.textContent="移除";remove.setAttribute("aria-label","移除 "+label.textContent);
-    remove.onclick=()=>{removeLink(link);const n=pruneMappings(model);persist();render();say(n?"已移除链路及 "+n+" 条相关转换":"已移除链路");};
+    remove.onclick=()=>{removeLink(link);const n=pruneMappings(model);persist();render();say(n?"已移除链路及 "+n+" 条相关转换或依赖":"已移除链路");};
     const edit=document.createElement("button");edit.textContent="配置 VC";edit.onclick=()=>openLink(link);
     label.textContent=linkLabel(link)+" · "+flowLabel(link)+" · "+channelCount(link);
     row.append(label,edit,remove);$("links").append(row);
   }
   if(!$("links").children.length){ const empty=document.createElement("p");empty.className="hint";empty.textContent="暂无连接";$("links").append(empty); }
 }
-let mappingRouter, editingLink;
+let mappingRouter, editingLink, ruleField, ruleName;
+const mappingHelp=$("rule-help").textContent;
+const dependencyHelp=()=>{
+  $("rule-help").textContent=$("direction").value==="input_waits_output"
+    ?"输入等待输出：输出通道可用后，端点才能接收或释放该输入。"
+    :"输出等待输入：收到指定输入后，端点才能产生该输出。";
+};
+$("direction").onchange=dependencyHelp;
+const dependencyButton=document.createElement("button");
+dependencyButton.id="edit-dependencies";
+dependencyButton.textContent="编辑输入输出依赖";
+dependencyButton.onclick=()=>openMappings(routerAt(selected),true);
+$("edit-mappings").before(dependencyButton);
 let inputs=[], outputs=[];
 const linkLabel=link=>link.id+" · "+link.from+" → "+link.to;
 const byId=id=>model.links.find(link=>link.id===id);
@@ -512,28 +539,38 @@ function updateMappingVCs(){
 function drawMappings(){
   const list=$("mapping-list");
   list.replaceChildren();
-  for(const rule of mappingRouter.vc_mappings??[]){
+  const dependency=ruleField==="dependencies";
+  for(const rule of mappingRouter[ruleField]??[]){
     const row=list.insertRow();
     const input=byId(rule.from_link), output=byId(rule.to_link);
     for(const [link,router,vc,type] of [[input,input.from,rule.in_vc,"input"],[output,output.to,rule.out_vc,"output"]]){
       const endpoint=row.insertCell();
       const parallel=model.links.filter(item=>item.from===link.from&&item.to===link.to).length>1;
-      endpoint.textContent=router+(parallel?" · "+link.id:"");
+      endpoint.textContent=router+(parallel||dependency?" · "+link.id:"");
       const tag=document.createElement("span");tag.className="vc-tag "+type;tag.textContent=vc===null?"单通道":String(vc);
       row.insertCell().append(tag);
+      if(dependency&&type==="input")row.insertCell().textContent=rule.direction==="input_waits_output"?"输入等待输出":"输出等待输入";
     }
     const remove=document.createElement("button");remove.textContent="移除";
-    remove.setAttribute("aria-label","移除来自 "+input.from+" 发往 "+output.to+" 的转换");
-    remove.onclick=()=>{mappingRouter.vc_mappings=mappingRouter.vc_mappings.filter(item=>item!==rule);persist();drawMappings();};
+    remove.setAttribute("aria-label","移除 "+input.id+" 与 "+output.id+" 的"+ruleName);
+    remove.onclick=()=>{mappingRouter[ruleField]=mappingRouter[ruleField].filter(item=>item!==rule);persist();drawMappings();$("mapping-status").textContent="已移除"+ruleName;};
     row.insertCell().append(remove);
   }
-  if(!list.children.length){const empty=list.insertRow().insertCell();empty.colSpan=5;empty.className="hint";empty.textContent="暂无 VC 转换";}
+  if(!list.children.length){const empty=list.insertRow().insertCell();empty.colSpan=dependency?6:5;empty.className="hint";empty.textContent="暂无"+ruleName;}
 }
-function openMappings(router){
+function openMappings(router,dependency=false){
+  ruleField=dependency?"dependencies":"vc_mappings";
+  ruleName=dependency?"依赖":"转换";
+  $("direction-field").hidden=$("direction-heading").hidden=!dependency;
+  $("mapping-add").textContent="添加"+ruleName;
+  if(dependency)dependencyHelp();
+  else $("rule-help").textContent=mappingHelp;
   mappingRouter=router;
   inputs=model.links.filter(link=>link.to===router.id);
   outputs=model.links.filter(link=>link.from===router.id);
-  $("mapping-title").textContent=nodeKind(router)+" "+router.id+" 的 VC 转换";
+  const title=dependency?"输入输出依赖":"VC 转换";
+  $("mapping-title").textContent=nodeKind(router)+" "+router.id+" 的"+title;
+  $("mapping-list").closest("table").setAttribute("aria-label","已配置的"+title);
   for(const [side,links] of [["in",inputs],["out",outputs]]){
     $("mapping-"+side).replaceChildren(...links.map(link=>new Option(linkLabel(link)+" · "+channelCount(link),link.id)));
   }
@@ -554,9 +591,10 @@ $("mapping-add").onclick=()=>{
   if($("mapping-add").disabled)return;
   const rule={from_link:$("mapping-in").value,in_vc:selectedChannel($("mapping-in-vc")),
     to_link:$("mapping-out").value,out_vc:selectedChannel($("mapping-out-vc"))};
-  const rules=mappingRouter.vc_mappings??=[];
-  if(rules.some(item=>mappingKey(item)===mappingKey(rule))){$("mapping-status").textContent="这条转换已经存在";return;}
-  rules.push(rule);persist();drawMappings();$("mapping-status").textContent="已添加转换";
+  if(ruleField==="dependencies")rule.direction=$("direction").value;
+  const rules=mappingRouter[ruleField]??=[];
+  if(rules.some(item=>mappingKey(item)===mappingKey(rule)&&(ruleField==="vc_mappings"||item.direction===rule.direction))){$("mapping-status").textContent="这条"+ruleName+"已经存在";return;}
+  rules.push(rule);persist();drawMappings();$("mapping-status").textContent="已添加"+ruleName;
 };
 function setVCNote(link,id,note){
   if(note){link.vc_notes??={};link.vc_notes[id]=note;}
@@ -577,7 +615,7 @@ $("link-flow").onchange=()=>{
   else delete editingLink.ready_scope;
   const removed=pruneMappings(model);
   refreshLink();
-  $("link-status").textContent="已更新流控方式"+(removed?"，并移除 "+removed+" 条失效转换":"");
+  $("link-status").textContent="已更新流控方式"+(removed?"，并移除 "+removed+" 条失效转换或依赖":"");
 };
 $("link-ready-scope").onchange=()=>{
   editingLink.ready_scope=$("link-ready-scope").value;
@@ -614,7 +652,7 @@ function drawLinkVCs(){
       setVCNote(editingLink,id,"");
       const removed=pruneMappings(model);
       refreshLink();
-      $("link-status").textContent="已删除编号 "+id+(removed?"，并移除 "+removed+" 条相关转换":"");
+      $("link-status").textContent="已删除编号 "+id+(removed?"，并移除 "+removed+" 条相关转换或依赖":"");
     };
     row.insertCell().append(remove);
   }
@@ -639,7 +677,7 @@ $("link-vc-add").onclick=()=>{
   const removed=pruneMappings(model);
   setVCNote(editingLink,id,$("link-vc-note").value);
   $("link-vc-id").value=$("link-vc-note").value="";
-  refreshLink();$("link-vc-id").focus();$("link-status").textContent="已新增编号 "+id+(removed?"，并移除 "+removed+" 条失效转换":"");
+  refreshLink();$("link-vc-id").focus();$("link-status").textContent="已新增编号 "+id+(removed?"，并移除 "+removed+" 条失效转换或依赖":"");
 };
 $("link-vc-id").onkeydown=$("link-vc-depth").onkeydown=$("link-vc-note").onkeydown=event=>{
   if(event.key==="Enter"){event.preventDefault();$("link-vc-add").click();}
