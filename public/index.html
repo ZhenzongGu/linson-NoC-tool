@@ -253,7 +253,7 @@ function mesh(cols, rows) {
   return result;
 }
 function addLink(model, source, target) {
-  if (source === target || model.links.some(link=>link.from===source.id&&link.to===target.id)) return false;
+  if (source.id===target.id) return false;
   let number=0;
   while(model.links.some(link=>link.id==="L"+number))number++;
   model.links.push({id:"L"+number,from:source.id,to:target.id,flow_control:"credit",vc_ids:[],vc_depths:{}});
@@ -312,7 +312,7 @@ function layoutLinks(nodes,links,width,height){
     collect(link,link.to,link.from,false);
   }
   for(const group of sides.values()){
-    group.sort((a,b)=>a.order-b.order||a.link.id.localeCompare(b.link.id));
+    group.sort((a,b)=>a.order-b.order||a.link.id.localeCompare(b.link.id,"en",{numeric:true})||a.link.id.localeCompare(b.link.id));
     group.forEach(({link,a,verticalSide,sign,source},index)=>{
       const spacing=Math.min(15,((verticalSide?a.h:a.w)-10)/Math.max(1,group.length-1));
       const offset=(index-(group.length-1)/2)*spacing;
@@ -399,9 +399,9 @@ function selectRouter(router){
       const from=sourceId;
       if(addLink(model,routerAt(from),router)){
         selected=router.id; connecting=false;sourceId=undefined;
-        say("已连接 "+from+" → "+router.id);
+        say("已新增物理链路 "+linkLabel(model.links.at(-1))+"。重复连接可添加并行链路。");
         persist();
-      } else say("这一方向的链路已经存在");
+      }
     }
   } else {
     selected=router.id;
@@ -478,7 +478,7 @@ function renderDetails(){
   $("links").replaceChildren();
   for(const link of model.links.filter(link=>link.to===selected||link.from===selected)){
     const row=document.createElement("div");row.className="link";
-    const label=document.createElement("span");label.textContent=link.from+" → "+link.to;
+    const label=document.createElement("span");label.textContent=linkLabel(link);
     const remove=document.createElement("button");remove.textContent="移除";remove.setAttribute("aria-label","移除 "+label.textContent);
     remove.onclick=()=>{removeLink(link);const n=pruneMappings(model);persist();render();say(n?"已移除链路及 "+n+" 条相关转换":"已移除链路");};
     const edit=document.createElement("button");edit.textContent="配置 VC";edit.onclick=()=>openLink(link);
@@ -489,7 +489,7 @@ function renderDetails(){
 }
 let mappingRouter, editingLink;
 let inputs=[], outputs=[];
-const linkLabel=link=>link.from+" → "+link.to;
+const linkLabel=link=>link.id+" · "+link.from+" → "+link.to;
 const byId=id=>model.links.find(link=>link.id===id);
 function vcChoices(select,link){
   const channels=isSingleChannel(link)?[new Option("单通道","single")]:
@@ -671,7 +671,7 @@ $("remove").onclick=()=>{
   replace({schema_version:3,routers:model.routers.filter(router=>router.id!==selected),links:model.links});
   say("已删除节点");
 };
-$("connect").onclick=()=>{connecting=!connecting;sourceId=undefined;render();say(connecting?"请选择上游节点":"已退出连接模式");};
+$("connect").onclick=()=>{connecting=!connecting;sourceId=undefined;render();say(connecting?"请选择上游节点。重复连接同一对节点可新增物理链路。":"已退出连接模式");};
 $("open").onclick=()=>$("file").click();
 $("file").onchange=async()=>{
   const file=$("file").files[0]; if(!file)return;
