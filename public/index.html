@@ -16,6 +16,7 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 .topology-meta{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:.35rem .85rem}.wire-key{display:inline-flex;align-items:center;gap:.34rem;white-space:nowrap}.wire-key::before{content:"";width:1.1rem;border-top:3px solid var(--wire-color)}.wire-key.in{--wire-color:#235fc7}.wire-key.out{--wire-color:#ac4a12}.wire-info{position:absolute;right:.65rem;top:.65rem;max-width:calc(100% - 1.3rem);background:white;border:1px solid var(--line);border-radius:8px;padding:.35rem .55rem;color:var(--ink);font-size:.875rem;pointer-events:none}
 .node{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .resize-grip{position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 45%,currentColor 46% 54%,transparent 55% 66%,currentColor 67% 75%,transparent 76%)}
+.node:not(.selected) .resize-grip{display:none}
 </style>
 </head>
 <body>
@@ -432,7 +433,7 @@ function render(){
     node.setAttribute("aria-pressed",router.id===selected);
     let drag=null, moved=false;
     const grip=document.createElement("span");
-    if(router.id===selected&&!connecting){
+    if(!connecting){
       grip.className="resize-grip";grip.title="拖动调整宽高，双击恢复默认大小";
       grip.ondblclick=e=>{e.stopPropagation();delete router.width;delete router.height;persist();render();};
       node.append(grip);
