@@ -25,6 +25,7 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <p class="hint">多个输入映射到同一输出表示合并，同一输入映射到多个输出表示拆分。</p>
 <div class="cols"><label class="field">输入端口<select id="mapping-in"></select></label><label class="field">输入 VC<select id="mapping-in-vc"></select></label></div>
 <div class="cols"><label class="field">输出链路<select id="mapping-out"></select></label><label class="field">下游 VC<select id="mapping-out-vc"></select></label></div>
+<div class="cols"><label class="field">下游 VC 数量<input id="mapping-out-count" type="number" min="1" max="64" required></label><button id="mapping-out-apply">应用到下游端口</button></div>
 <button id="mapping-add" class="primary">添加转换</button>
 <p id="mapping-status" class="hint" role="status"></p>
 <ul id="mapping-list" class="mapping-list" aria-label="已配置的 VC 转换"></ul>
@@ -251,12 +252,17 @@ let mappingRouter;
 let mappingOutputs=[];
 function portLabel(port){return port==="local"?"本地注入":port;}
 function vcChoices(select,count){select.replaceChildren(...Array.from({length:count},(_,i)=>new Option("VC"+i,i)));}
+function downstreamPort(){
+  const output=mappingOutputs[$("mapping-out").selectedIndex];
+  return output&&routerAt(output.to).inputs.find(port=>port.id===output.input);
+}
 function updateMappingVCs(){
   const input=mappingRouter.inputs.find(port=>port.id===$("mapping-in").value);
-  const output=mappingOutputs[$("mapping-out").selectedIndex];
-  const target=output&&routerAt(output.to).inputs.find(port=>port.id===output.input);
+  const target=downstreamPort();
   vcChoices($("mapping-in-vc"),input?.vcs??0);
   vcChoices($("mapping-out-vc"),target?.vcs??0);
+  $("mapping-out-count").value=target?.vcs??"";
+  $("mapping-out-count").disabled=$("mapping-out-apply").disabled=!target;
   $("mapping-add").disabled=!input||!target;
 }
 function drawMappings(){
@@ -283,6 +289,20 @@ function openMappings(router){
 }
 $("edit-mappings").onclick=()=>openMappings(routerAt(selected));
 $("mapping-in").onchange=$("mapping-out").onchange=updateMappingVCs;
+$("mapping-out-apply").onclick=()=>{
+  const port=downstreamPort(),count=$("mapping-out-count").valueAsNumber;
+  if(!port)return;
+  if(!int(count,1,64)){$("mapping-status").textContent="下游 VC 数量须为 1–64 的整数";return;}
+  const previousInput=$("mapping-in-vc").value;
+  const previousOutput=$("mapping-out-vc").value;
+  port.vcs=count;
+  const removed=pruneMappings(model);
+  updateMappingVCs();
+  $("mapping-in-vc").value=previousInput;
+  if(Number(previousOutput)<count)$("mapping-out-vc").value=previousOutput;
+  persist();drawMappings();renderDetails();
+  $("mapping-status").textContent="下游端口已设为 "+count+" 个 VC"+(removed?"，移除 "+removed+" 条失效转换":"");
+};
 $("mapping-add").onclick=()=>{
   const output=mappingOutputs[$("mapping-out").selectedIndex];
   if(!output)return;
