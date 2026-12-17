@@ -10,7 +10,7 @@ function buildSimulation(topology, source){
       const ready=l.flow_control==="ready_valid";
       const cap=vc===null?1:l.vc_depths[vc];
       ids.set(key(l.id,vc),queues.length);
-      queues.push({link:l,vc,ready,cap,args:[i,cap,Number(source?source===l.id:endpoints.has(l.from)),Number(endpoints.has(l.to)),Number(ready&&l.ready_scope==="shared")]});
+      queues.push({link:l,vc,ready,cap,args:[i,cap,Number(source?source===l.from:endpoints.has(l.from)),Number(endpoints.has(l.to)),Number(ready&&l.ready_scope==="shared")]});
     }
   });
   for(const n of topology.routers){
@@ -23,7 +23,7 @@ function buildSimulation(topology, source){
     }
   }
   if(rules.length>65536)throw Error("转换和依赖总数超过 65536");
-  if(!queues.some(q=>q.args[2]&&!q.response))warnings.push("没有可注入通道，请选择注入链路或连接端点");
+  if(!queues.some(q=>q.args[2]&&!q.response))warnings.push("没有可注入通道，请选择源端点或连接端点");
   const missing=queues.filter(q=>!q.args[3]&&!q.route);
   if(missing.length)warnings.push(missing.length+" 个路由器输入通道没有转换，收到数据后将阻塞");
   const flows=source===directed?planTraffic(topology,queues,rules,ids,key):[];
@@ -70,11 +70,12 @@ function simulationCode(core,plan,cycles,period,duration){
   function refresh(){
     reset();
     const s=$("sim-source"),v=s.value;
-    s.replaceChildren(new Option("所有端点输出",""),...model.links.map(l=>new Option(linkLabel(l),l.id)));
+    s.replaceChildren(new Option("所有端点输出",""),...model.routers.filter(n=>n.kind==="endpoint").map(n=>new Option(n.id,n.id)));
     if(trafficRows(model).length){
-      s.prepend(new Option("按端口流量配置",directed));s.value=directed;
-    }else if(byId(v))s.value=v;
+      s.prepend(new Option("按端点流量配置",directed));s.value=directed;
+    }else if(routerAt(v)?.kind==="endpoint")s.value=v;
     reset();
+    if(model.legacy_link_traffic?.length)report("旧版路由器注入规则已保留在 JSON 中，请改用源端点重新配置。");
   }
   window.addEventListener("topology-change",refresh);
   fields.forEach(id=>$(id).oninput=reset);

@@ -35,26 +35,26 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <main>
 <div class="toolbar"><label>列 <input id="cols" type="number" min="1" max="6" value="2"></label><label>行 <input id="rows" type="number" min="1" max="6" value="2"></label><button id="mesh">生成 Mesh</button><button id="add">添加路由器</button><button id="add-endpoint">添加端点</button><button id="connect" aria-pressed="false">连接节点</button></div>
 <div class="layout"><section class="card"><div class="bar"><h2>拓扑</h2><div class="meta topology-meta"><span id="counts"></span><span class="wire-key in">入线</span><span class="wire-key out">出线</span></div></div><div id="stage" aria-label="路由器拓扑画布"><canvas id="wires" aria-hidden="true"></canvas><div id="nodes"></div><div id="wire-info" class="wire-info" hidden></div></div></section>
-<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="edit-mappings">编辑 VC 转换</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看相连链路。</p></aside></div>
+<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="endpoint-flow" hidden>配置输入流量</button><button id="edit-mappings">编辑 VC 转换</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看相连链路。</p></aside></div>
 <p id="status" role="status">双击连线配置流控。实线表示 Credit，虚线表示 Valid/Ready。</p>
 <section class="card" id="sim-panel">
 <div class="actions"><h2>周期仿真</h2><span class="hint">每条链路每周期最多传输 1 个 Flit</span><button id="sim-example">载入示例</button></div>
 <div class="toolbar">
-<button id="traffic-open">端口流量</button><label class="field">注入来源<select id="sim-source"></select></label>
+<button id="traffic-open">端点流量</button><label class="field">注入来源<select id="sim-source"></select></label>
 <label class="field">仿真周期<input type="number" id="sim-cycles" value="1000" min="1" max="1000000"></label>
 <label class="field">注入间隔<input type="number" id="sim-period" value="2" min="1" max="1000000"></label>
 <label class="field">注入周期数（0 为持续）<input type="number" id="sim-duration" value="0" min="0" max="1000000"></label>
 <button id="sim-run" class="primary">运行</button><button id="sim-step">单步</button><button id="sim-reset">重置</button><button id="sim-generate">生成 C++</button>
 </div>
 <strong id="sim-stats"></strong><p id="sim-status" role="status" class="hint"></p>
-<div id="packet-panel" class="mapping-records" hidden><table><thead><tr><th>源端口 / VC</th><th>目的端口 / VC</th><th>目标包数</th><th>已注入包</th><th>已送达包</th></tr></thead><tbody id="packet-data"></tbody></table></div>
+<div id="packet-panel" class="mapping-records" hidden><table><thead><tr><th>源端点 / VC</th><th>目的端点 / VC</th><th>目标包数</th><th>已注入包</th><th>已送达包</th></tr></thead><tbody id="packet-data"></tbody></table></div>
 <div class="mapping-records"><table><thead><tr><th>物理链路</th><th>VC</th><th>占用 / 深度</th><th>Credit 或 Ready</th><th>传输量</th><th>阻塞周期</th></tr></thead><tbody id="sim-data"></tbody></table></div>
 </section>
-<dialog id="traffic"><div class="bar"><h2>端口流量</h2><form method="dialog"><button>关闭</button></form></div>
+<dialog id="traffic"><div class="bar"><h2>端点流量</h2><form method="dialog"><button>关闭</button></form></div>
 <div class="side">
-<p class="hint">每行配置一条流。同一源端口可添加多个目的端口或 VC。目的端口为最终接收端点的输入链路。</p>
-<div class="cols"><label class="field">源端口<select id="src-port"></select></label><label class="field">源 VC<select id="src-vc"></select></label></div>
-<div class="cols"><label class="field">目的端口<select id="dst-port"></select></label><label class="field">目的 VC<select id="dst-vc"></select></label></div>
+<p class="hint">每行配置一条流。同一源端点可添加多个目的端点或 VC。VC 汇总自端点相连的链路，仿真自动选择可达的最短路径。</p>
+<div class="cols"><label class="field">源端点<select id="src-port"></select></label><label class="field">源 VC<select id="src-vc"></select></label></div>
+<div class="cols"><label class="field">目的端点<select id="dst-port"></select></label><label class="field">目的 VC<select id="dst-vc"></select></label></div>
 <div class="actions">
 <label class="field">注入方式<select id="pattern"><option value="periodic">周期</option><option value="random">随机</option><option value="burst">突发</option></select></label>
 <label class="field"><span id="pace-label">包间隔（周期）</span><input type="number" min="1" max="1000000" id="pace" value="4"></label>
@@ -63,7 +63,7 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <label class="field">每包 Flit 数<input type="number" min="1" max="4096" id="packet-size" value="1"></label>
 </div>
 <button id="traffic-add" class="primary">添加流量</button><div id="traffic-msg" role="status" class="hint"></div>
-<div class="mapping-records"><table><thead><tr><th>源端口 / VC</th><th>目的端口 / VC</th><th>注入方式</th><th>包数</th><th>Flit / 包</th><th>操作</th></tr></thead><tbody id="traffic-list"></tbody></table></div>
+<div class="mapping-records"><table><thead><tr><th>源端点 / VC</th><th>目的端点 / VC</th><th>注入方式</th><th>包数</th><th>Flit / 包</th><th>操作</th></tr></thead><tbody id="traffic-list"></tbody></table></div>
 </div></dialog>
 <dialog id="sim-preview"><div class="bar"><h2>topology.cpp</h2><div class="actions"><button id="sim-download" class="primary">下载源码</button><form method="dialog"><button>关闭</button></form></div></div>
 <textarea id="sim-code" readonly aria-label="C++ 源码"></textarea>
@@ -290,16 +290,41 @@ function validate(model){
       seen.add(mappingKey(rule));
     }
   }
+  for(const node of model.routers){
+    if(node.traffic!==undefined && (node.kind!=="endpoint" || !Array.isArray(node.traffic) ||
+      !node.traffic.every(t=>validEndpointFlow(node,t,model))))throw Error("端点流量无效");
+  }
   for(const l of model.links){
     if(l.traffic!==undefined&&(!Array.isArray(l.traffic)||!l.traffic.every(t=>validTraffic(l,t,links,model.routers))))
-      throw Error("端口流量参数、端点或 VC 无效");
+      throw Error("旧版流量无效");
+    if(l.traffic){
+      const src=model.routers.find(n=>n.id===l.from);
+      for(const t of l.traffic){
+        if(src.kind==="endpoint"){
+          (src.traffic??=[]).push({...t,destination:links.get(t.destination).to});
+        }else{
+          (model.legacy_link_traffic??=[]).push({...t,source_link:l.id});
+        }
+      }
+      delete l.traffic;
+    }
   }
   return model;
 }
+function endpointVCs(topology,id,source){
+  const links=topology.links.filter(l=>(source?l.from:l.to)===id);
+  return [...new Set(links.flatMap(l=>isSingleChannel(l)?[null]:l.vc_ids))].sort((a,b)=>(a??-1)-(b??-1));
+}
+function validEndpointFlow(n,t,m){
+  return !!(t&&m.routers.some(d=>d.kind==="endpoint"&&d.id===t.destination)&&
+    endpointVCs(m,n.id,true).includes(t.source_vc)&&endpointVCs(m,t.destination,false).includes(t.destination_vc)&&validPattern(t));
+}
 function validTraffic(l,t,links,nodes){
   const dst=links.get(t?.destination);
-  return !!(dst&&nodes.some(n=>n.id===dst.to&&n.kind==="endpoint")&&hasChannel(l,t.source_vc)&&hasChannel(dst,t.destination_vc)&&
-    ["periodic","random","burst"].includes(t.pattern)&&int(t.pace,1,t.pattern==="random"?100:1000000)&&
+  return !!(dst&&nodes.some(n=>n.id===dst.to&&n.kind==="endpoint")&&hasChannel(l,t.source_vc)&&hasChannel(dst,t.destination_vc)&&validPattern(t));
+}
+function validPattern(t){
+  return (["periodic","random","burst"].includes(t.pattern)&&int(t.pace,1,t.pattern==="random"?100:1000000)&&
     int(t.burst,1,1000000)&&int(t.packets,1,1000000)&&int(t.length,1,4096));
 }
 function mesh(cols, rows) {
@@ -328,7 +353,7 @@ function removeLink(link){
 }
 function pruneMappings(model){
   const links=new Map(model.links.map(link=>[link.id,link]));
-  for(const l of model.links)if(l.traffic)l.traffic=l.traffic.filter(t=>validTraffic(l,t,links,model.routers));
+  for(const n of model.routers)if(n.traffic)n.traffic=n.traffic.filter(t=>validEndpointFlow(n,t,model));
   let removed=0;
   for(const router of model.routers){
     for(const field of ["vc_mappings","dependencies"]){
@@ -543,7 +568,7 @@ function renderDetails(){
   const router=routerAt(selected);
   $("details").hidden=!router;$("empty").hidden=!!router;$("remove").disabled=!router;
   $("router-title").textContent=router?nodeKind(router)+" "+router.id:"节点";
-  $("edit-dependencies").hidden=router?.kind!=="endpoint";
+  $("endpoint-flow").hidden=$("edit-dependencies").hidden=router?.kind!=="endpoint";
   if(!router) return;
   $("links").replaceChildren();
   for(const link of model.links.filter(link=>link.to===selected||link.from===selected)){
@@ -761,7 +786,7 @@ $("remove").onclick=()=>{
   if(!selected||!confirm("删除 "+selected+" 及其相连的链路？"))return;
   for(const link of model.links.filter(link=>link.from===selected||link.to===selected))removeLink(link);
   pruneMappings(model);
-  replace({schema_version:3,routers:model.routers.filter(router=>router.id!==selected),links:model.links});
+  replace({...model,routers:model.routers.filter(router=>router.id!==selected),links:model.links});
   say("已删除节点");
 };
 $("connect").onclick=()=>{connecting=!connecting;sourceId=undefined;render();say(connecting?"请选择上游节点。重复连接同一对节点可新增物理链路。":"已退出连接模式");};
