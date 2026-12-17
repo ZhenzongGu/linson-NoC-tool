@@ -17,6 +17,14 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 .node{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .resize-grip{position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 45%,currentColor 46% 54%,transparent 55% 66%,currentColor 67% 75%,transparent 76%)}
 .node:not(.selected) .resize-grip{display:none}
+#sim-panel{margin-top:1rem;padding:1rem;display:grid;gap:.8rem}
+#sim-panel .toolbar{margin:0;align-items:end;border:0;padding:0}
+#sim-panel input{width:7rem}#sim-source{max-width:220px}
+#sim-panel .mapping-records{max-height:300px;overflow:auto}
+#sim-panel th{position:sticky;top:0}
+#sim-data .stalled td{background:#fff1ed;color:#a92e1f}
+#sim-preview{width:min(900px,95vw)}
+#sim-code{width:100%;height:58vh;border:0;padding:1rem;background:#10283b;color:#d6eceb;white-space:pre;font:14px/1.5 monospace}
 </style>
 </head>
 <body>
@@ -26,6 +34,21 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <div class="layout"><section class="card"><div class="bar"><h2>拓扑</h2><div class="meta topology-meta"><span id="counts"></span><span class="wire-key in">入线</span><span class="wire-key out">出线</span></div></div><div id="stage" aria-label="路由器拓扑画布"><canvas id="wires" aria-hidden="true"></canvas><div id="nodes"></div><div id="wire-info" class="wire-info" hidden></div></div></section>
 <aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="edit-mappings">编辑 VC 转换</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看相连链路。</p></aside></div>
 <p id="status" role="status">双击连线配置流控。实线表示 Credit，虚线表示 Valid/Ready。</p>
+<section class="card" id="sim-panel">
+<div class="actions"><h2>周期仿真</h2><span class="hint">单 Flit 流量 · 每条链路每周期最多传输 1 个 Flit</span><button id="sim-example">载入示例</button></div>
+<div class="toolbar">
+<label class="field">注入来源<select id="sim-source"></select></label>
+<label class="field">仿真周期<input type="number" id="sim-cycles" value="1000" min="1" max="1000000"></label>
+<label class="field">注入间隔<input type="number" id="sim-period" value="2" min="1" max="1000000"></label>
+<label class="field">注入周期数（0 为持续）<input type="number" id="sim-duration" value="0" min="0" max="1000000"></label>
+<button id="sim-run" class="primary">运行</button><button id="sim-step">单步</button><button id="sim-reset">重置</button><button id="sim-generate">生成 C++</button>
+</div>
+<strong id="sim-stats"></strong><p id="sim-status" role="status" class="hint"></p>
+<div class="mapping-records"><table><thead><tr><th>物理链路</th><th>VC</th><th>占用 / 深度</th><th>Credit 或 Ready</th><th>传输量</th><th>阻塞周期</th></tr></thead><tbody id="sim-data"></tbody></table></div>
+</section>
+<dialog id="sim-preview"><div class="bar"><h2>topology.cpp</h2><div class="actions"><button id="sim-download" class="primary">下载源码</button><form method="dialog"><button>关闭</button></form></div></div>
+<textarea id="sim-code" readonly aria-label="C++ 源码"></textarea>
+<p class="side"><code>g++ -std=c++17 -O2 topology.cpp -o noc-sim &amp;&amp; ./noc-sim</code></p></dialog>
 </main>
 <dialog id="mappings" aria-labelledby="mapping-title">
 <div class="bar"><h2 id="mapping-title">VC 转换</h2><form method="dialog"><button>关闭</button></form></div>
@@ -295,7 +318,8 @@ let hoveredLink;
 const stage = $("stage"), canvas = $("wires");
 const say = (text) => { $("status").textContent=text; };
 const routerAt = id => model.routers.find(node=>node.id===id);
-function persist(){ try{localStorage.setItem(storageKey,JSON.stringify(model));}catch{} }
+function persist(){ try{localStorage.setItem(storageKey,JSON.stringify(model));}catch{} window.dispatchEvent(new Event("topology-change")); }
+const blockedLinks=new Set();
 function nodeBox(router,width,height){
   const w=Math.min(router.width??48,width),h=Math.min(router.height??38,height);
   const x=Math.max(w/2,Math.min(width-w/2,router.x*width));
@@ -393,6 +417,7 @@ function drawWires(){
     const incoming=to===selected,outgoing=from===selected;
     ctx.globalAlpha=hoveredLink&&!active ? 0.2 : !hoveredLink&&selected&&!related(link) ? 0.27 : 1;
     ctx.strokeStyle=incoming?"#235fc7":outgoing?"#ac4a12":active?"#203b56":"#879ab1";
+    if(blockedLinks.has(link.id)){ctx.strokeStyle="#ce3626";ctx.globalAlpha=1;}
     ctx.fillStyle=ctx.strokeStyle;
     ctx.lineWidth=active?4.5:related(link)?3.6:1.7;
     ctx.setLineDash(link.flow_control==="ready_valid"?[7,5]:[]);
@@ -731,5 +756,6 @@ new ResizeObserver(()=>{
 }).observe(stage);
 render();
 </script>
+<script src="simulation.js"></script>
 </body>
 </html>
