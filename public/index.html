@@ -11,6 +11,7 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 @media(max-width:800px){main{display:block}.layout{min-height:0}#stage{min-height:clamp(300px,58dvh,560px)}}
 .vc-table-wrap{overflow-x:auto}.vc-table{width:100%;border-collapse:collapse;margin-top:.4rem;font-size:.875rem}.vc-table th,.vc-table td{border-bottom:1px solid var(--line);padding:.4rem;text-align:left}.vc-table th{background:#edf2f6}.vc-table :is(input,button){font-size:inherit;padding:.35rem .45rem}.vc-table td:nth-child(2){min-width:5rem}.vc-table td:nth-child(3){width:100%;min-width:8rem}.vc-table td:last-child{white-space:nowrap}
 .link-vcs td:nth-child(1),.link-vcs td:nth-child(2){min-width:5.25rem;width:auto}.link-vcs td:nth-child(3){width:100%;min-width:8rem}.link-hot{cursor:pointer}
+.mapping-records{overflow-x:auto;border:1px solid var(--line);border-radius:8px}.mapping-records table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:.875rem}.mapping-records :is(th,td){padding:.48rem .55rem;text-align:left}.mapping-records th{background:#edf2f6;color:var(--muted);font-weight:600}.mapping-records tbody tr+tr td{border-top:1px solid var(--line)}.mapping-records :is(th,td):nth-child(3){border-left:1px solid var(--line)}.mapping-records td:last-child{text-align:right}.mapping-records button{padding:.23rem .45rem}.vc-tag{display:inline-block;min-width:1.8rem;text-align:center;padding:.12rem .3rem;border-radius:5px;background:#e8eef6;color:#244c73;font-variant-numeric:tabular-nums}.vc-tag.output{background:#e3f3ee;color:#125c53}
 </style>
 </head>
 <body>
@@ -29,7 +30,10 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <div class="cols"><label class="field">输入 VC<select id="mapping-in-vc"></select></label><label class="field">输出 VC<select id="mapping-out-vc"></select></label></div>
 <button id="mapping-add" class="primary">添加转换</button>
 <p id="mapping-status" class="hint" role="status"></p>
-<ul id="mapping-list" class="mapping-list" aria-label="已配置的 VC 转换"></ul>
+<div class="mapping-records"><table aria-label="已配置的 VC 转换">
+<thead><tr><th scope="col">来自</th><th scope="col">输入 VC</th><th scope="col">发往</th><th scope="col">输出 VC</th><th scope="col">操作</th></tr></thead>
+<tbody id="mapping-list"></tbody>
+</table></div>
 </div>
 </dialog>
 <dialog id="link-dialog" aria-labelledby="link-title">
@@ -402,15 +406,21 @@ function drawMappings(){
   const list=$("mapping-list");
   list.replaceChildren();
   for(const rule of mappingRouter.vc_mappings??[]){
-    const row=document.createElement("li");row.className="link";
-    const label=document.createElement("span");
-    label.textContent=linkLabel(byId(rule.from_link))+" / "+rule.in_vc+" → "+linkLabel(byId(rule.to_link))+" / "+rule.out_vc;
+    const row=list.insertRow();
+    const input=byId(rule.from_link), output=byId(rule.to_link);
+    for(const [link,router,vc,type] of [[input,input.from,rule.in_vc,"input"],[output,output.to,rule.out_vc,"output"]]){
+      const endpoint=row.insertCell();
+      const parallel=model.links.filter(item=>item.from===link.from&&item.to===link.to).length>1;
+      endpoint.textContent=router+(parallel?" · "+link.id:"");
+      const tag=document.createElement("span");tag.className="vc-tag "+type;tag.textContent=String(vc);
+      row.insertCell().append(tag);
+    }
     const remove=document.createElement("button");remove.textContent="移除";
-    remove.setAttribute("aria-label","移除转换 "+label.textContent);
+    remove.setAttribute("aria-label","移除来自 "+input.from+"、输入 VC "+rule.in_vc+"、发往 "+output.to+"、输出 VC "+rule.out_vc+" 的转换");
     remove.onclick=()=>{mappingRouter.vc_mappings=mappingRouter.vc_mappings.filter(item=>item!==rule);persist();drawMappings();};
-    row.append(label,remove);list.append(row);
+    row.insertCell().append(remove);
   }
-  if(!list.children.length){const empty=document.createElement("li");empty.className="hint";empty.textContent="暂无 VC 转换";list.append(empty);}
+  if(!list.children.length){const empty=list.insertRow().insertCell();empty.colSpan=5;empty.className="hint";empty.textContent="暂无 VC 转换";}
 }
 function openMappings(router){
   mappingRouter=router;
