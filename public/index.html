@@ -309,7 +309,7 @@ function layoutLinks(nodes,links,width,height){
       const offset=(index-(group.length-1)/2)*spacing;
       const x=a.x+(verticalSide?sign*32:offset);
       const y=a.y+(verticalSide?offset:sign*25);
-      endpoints.get(link)[source?"start":"end"]={x,y,spacing};
+      endpoints.get(link)[source?"start":"end"]={x,y};
     });
   }
   for(const [link,{start,end}] of endpoints){
@@ -317,7 +317,7 @@ function layoutLinks(nodes,links,width,height){
     const a=positions.get(link.from),b=positions.get(link.to);
     if(length<4||dx*(b.x-a.x)+dy*(b.y-a.y)<=0)continue;
     result.set(link,{x1:start.x,y1:start.y,x2:end.x,y2:end.y,
-      ux:dx/length,uy:dy/length,spacing:end.spacing,length});
+      ux:dx/length,uy:dy/length,length});
   }
   return result;
 }
@@ -375,8 +375,8 @@ function drawWires(){
     ctx.setLineDash(link.flow_control==="ready_valid"?[7,5]:[]);
     ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
     ctx.beginPath();ctx.moveTo(x2,y2);
-    const size=Math.min(geometry.length,active?14:incoming||outgoing?11:9);
-    const half=Math.min(size*.49,geometry.spacing*.44);
+    const size=Math.min(geometry.length,active?23:incoming||outgoing?19:16);
+    const half=size*.52;
     ctx.lineTo(x2-ux*size-uy*half,y2-uy*size+ux*half);
     ctx.lineTo(x2-ux*size+uy*half,y2-uy*size-ux*half);ctx.closePath();ctx.fill();
   }
