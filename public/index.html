@@ -20,7 +20,7 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <div class="toolbar"><label>列 <input id="cols" type="number" min="1" max="6" value="2"></label><label>行 <input id="rows" type="number" min="1" max="6" value="2"></label><button id="mesh">生成 Mesh</button><button id="add">添加路由器</button><button id="connect" aria-pressed="false">连接路由器</button></div>
 <div class="layout"><section class="card"><div class="bar"><h2>拓扑</h2><span class="meta" id="counts"></span></div><div id="stage" aria-label="路由器拓扑画布"><canvas id="wires" aria-hidden="true"></canvas><div id="nodes"></div></div></section>
 <aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="edit-mappings">编辑 VC 转换</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看相连链路。</p></aside></div>
-<p id="status" role="status">双击连线配置 VC，双击路由器配置转换。</p>
+<p id="status" role="status">双击连线配置流控。实线表示 Credit，虚线表示 Valid/Ready。</p>
 </main>
 <dialog id="mappings" aria-labelledby="mapping-title">
 <div class="bar"><h2 id="mapping-title">VC 转换</h2><form method="dialog"><button>关闭</button></form></div>
@@ -37,8 +37,10 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 </div>
 </dialog>
 <dialog id="link-dialog" aria-labelledby="link-title">
-<div class="bar"><h2 id="link-title">链路 VC</h2><form method="dialog"><button>关闭</button></form></div>
+<div class="bar"><h2 id="link-title">链路配置</h2><form method="dialog"><button>关闭</button></form></div>
 <div class="side mapping-form">
+<div class="cols"><label class="field">流控方式<select id="link-flow"><option value="credit">Credit</option><option value="ready_valid">Valid/Ready</option></select></label><label id="ready-scope-field" class="field" hidden>Ready 范围<select id="link-ready-scope"><option value="shared">整条链路共享</option><option value="per_vc">按 VC 独立</option></select></label></div>
+<p id="link-flow-hint" class="hint"></p>
 <div class="vc-table-wrap">
 <table class="vc-table link-vcs">
 <thead><tr><th scope="col">VC 编号</th><th scope="col">深度（flit）</th><th scope="col">备注</th><th scope="col">操作</th></tr></thead>
@@ -136,10 +138,18 @@ function validateLegacy(model) {
 function mappingKey(rule){
   return JSON.stringify([rule.from_link,rule.in_vc,rule.to_link,rule.out_vc]);
 }
+function isSingleChannel(link){
+  return link?.flow_control==="ready_valid"&&link.vc_ids.length===0;
+}
+function hasChannel(link,id){
+  return id===null?isSingleChannel(link):link.vc_ids.includes(id);
+}
+function flowLabel(link){return link.flow_control==="ready_valid"?"Valid/Ready":"Credit";}
+function channelCount(link){return isSingleChannel(link)?"单通道":link.vc_ids.length+" 个 VC";}
 function validMapping(router,rule,links){
   const incoming=links.get(rule?.from_link), outgoing=links.get(rule?.to_link);
   return !!(incoming && outgoing && incoming.to===router.id && outgoing.from===router.id &&
-    incoming.vc_ids.includes(rule.in_vc) && outgoing.vc_ids.includes(rule.out_vc));
+    hasChannel(incoming,rule.in_vc) && hasChannel(outgoing,rule.out_vc));
 }
 function migrate(model){
   const old=validateLegacy(model);
@@ -195,6 +205,13 @@ function validate(model){
        !link.vc_ids.every(id=>Object.hasOwn(link.vc_depths,id)&&int(link.vc_depths[id],1,4096)))
       throw Error("每个 VC 都需要一个 1–4096 flit 的缓冲深度");
     delete link.depth;
+    link.flow_control??="credit";
+    if(!["credit","ready_valid"].includes(link.flow_control))throw Error("未知的链路流控方式");
+    if(link.flow_control==="ready_valid"){
+      link.ready_scope??="shared";
+      if(!["shared","per_vc"].includes(link.ready_scope)||(isSingleChannel(link)&&link.ready_scope!=="shared"))
+        throw Error("Valid/Ready 的 Ready 范围无效");
+    }else delete link.ready_scope;
     if(link.vc_notes!==undefined&&(!link.vc_notes||typeof link.vc_notes!=="object"||Array.isArray(link.vc_notes)||
        !Object.entries(link.vc_notes).every(([id,note])=>link.vc_ids.some(vc=>String(vc)===id)&&
         typeof note==="string"&&note.length<=200)))throw Error("VC 备注无效");
@@ -229,7 +246,7 @@ function addLink(model, source, target) {
   if (source === target || model.links.some(link=>link.from===source.id&&link.to===target.id)) return false;
   let number=0;
   while(model.links.some(link=>link.id==="L"+number))number++;
-  model.links.push({id:"L"+number,from:source.id,to:target.id,vc_ids:[],vc_depths:{}});
+  model.links.push({id:"L"+number,from:source.id,to:target.id,flow_control:"credit",vc_ids:[],vc_depths:{}});
   return true;
 }
 function removeLink(link){
@@ -299,6 +316,7 @@ function drawWires(){
     ctx.strokeStyle=from===selected||to===selected?"#287d73":"#7894af";
     ctx.fillStyle=ctx.strokeStyle;
     ctx.lineWidth=2;
+    ctx.setLineDash(link.flow_control==="ready_valid"?[6,4]:[]);
     ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
     ctx.beginPath();ctx.moveTo(x2,y2);
     ctx.lineTo(x2-ux*9-uy*4,y2-uy*9+ux*4);
@@ -378,7 +396,7 @@ function renderDetails(){
     const remove=document.createElement("button");remove.textContent="移除";remove.setAttribute("aria-label","移除 "+label.textContent);
     remove.onclick=()=>{removeLink(link);const n=pruneMappings(model);persist();render();say(n?"已移除链路及 "+n+" 条相关转换":"已移除链路");};
     const edit=document.createElement("button");edit.textContent="配置 VC";edit.onclick=()=>openLink(link);
-    label.textContent=linkLabel(link)+" · "+link.vc_ids.length+" 个 VC";
+    label.textContent=linkLabel(link)+" · "+flowLabel(link)+" · "+channelCount(link);
     row.append(label,edit,remove);$("links").append(row);
   }
   if(!$("links").children.length){ const empty=document.createElement("p");empty.className="hint";empty.textContent="暂无连接";$("links").append(empty); }
@@ -387,9 +405,13 @@ let mappingRouter, editingLink;
 let inputs=[], outputs=[];
 const linkLabel=link=>link.from+" → "+link.to;
 const byId=id=>model.links.find(link=>link.id===id);
-function vcChoices(select,ids){
-  select.replaceChildren(new Option("请选择",""),...ids.map(id=>new Option(String(id),String(id))));
+function vcChoices(select,link){
+  const channels=isSingleChannel(link)?[new Option("单通道","single")]:
+    (link?.vc_ids??[]).map(id=>new Option(String(id),String(id)));
+  select.replaceChildren(new Option("请选择",""),...channels);
+  select.disabled=!channels.length;
 }
+function selectedChannel(select){return select.value==="single"?null:Number(select.value);}
 function updateMappingActions(){
   $("mapping-add").disabled=$("mapping-in-vc").value===""||$("mapping-out-vc").value==="";
 }
@@ -397,8 +419,7 @@ function updateMappingVCs(){
   for(const side of ["in","out"]){
     const link=byId($("mapping-"+side).value);
     const select=$("mapping-"+side+"-vc");
-    vcChoices(select,link?.vc_ids??[]);
-    select.disabled=!link?.vc_ids.length;
+    vcChoices(select,link);
   }
   updateMappingActions();
 }
@@ -412,11 +433,11 @@ function drawMappings(){
       const endpoint=row.insertCell();
       const parallel=model.links.filter(item=>item.from===link.from&&item.to===link.to).length>1;
       endpoint.textContent=router+(parallel?" · "+link.id:"");
-      const tag=document.createElement("span");tag.className="vc-tag "+type;tag.textContent=String(vc);
+      const tag=document.createElement("span");tag.className="vc-tag "+type;tag.textContent=vc===null?"单通道":String(vc);
       row.insertCell().append(tag);
     }
     const remove=document.createElement("button");remove.textContent="移除";
-    remove.setAttribute("aria-label","移除来自 "+input.from+"、输入 VC "+rule.in_vc+"、发往 "+output.to+"、输出 VC "+rule.out_vc+" 的转换");
+    remove.setAttribute("aria-label","移除来自 "+input.from+" 发往 "+output.to+" 的转换");
     remove.onclick=()=>{mappingRouter.vc_mappings=mappingRouter.vc_mappings.filter(item=>item!==rule);persist();drawMappings();};
     row.insertCell().append(remove);
   }
@@ -428,12 +449,13 @@ function openMappings(router){
   outputs=model.links.filter(link=>link.from===router.id);
   $("mapping-title").textContent=router.id+" 的 VC 转换";
   for(const [side,links] of [["in",inputs],["out",outputs]]){
-    $("mapping-"+side).replaceChildren(...links.map(link=>new Option(linkLabel(link)+" · "+link.vc_ids.length+" 个 VC",link.id)));
+    $("mapping-"+side).replaceChildren(...links.map(link=>new Option(linkLabel(link)+" · "+channelCount(link),link.id)));
   }
   const legacy=router.legacy_local;
   const hints=[];
   if(!inputs.length||!outputs.length)hints.push("需要至少一条输入链路和一条输出链路。");
-  else if(!inputs.some(link=>link.vc_ids.length)||!outputs.some(link=>link.vc_ids.length))hints.push("先双击输入和输出连线添加 VC。");
+  else if(!inputs.some(link=>link.vc_ids.length||isSingleChannel(link))||
+          !outputs.some(link=>link.vc_ids.length||isSingleChannel(link)))hints.push("先双击连线配置流控和通道。");
   if(legacy)hints.push("旧版的本地注入配置已随 JSON 保留，请通过实际连线重新配置转换。");
   $("mapping-status").textContent=hints.join(" ");
   updateMappingVCs();drawMappings();
@@ -444,8 +466,8 @@ $("mapping-in").onchange=$("mapping-out").onchange=updateMappingVCs;
 $("mapping-in-vc").onchange=$("mapping-out-vc").onchange=updateMappingActions;
 $("mapping-add").onclick=()=>{
   if($("mapping-add").disabled)return;
-  const rule={from_link:$("mapping-in").value,in_vc:Number($("mapping-in-vc").value),
-    to_link:$("mapping-out").value,out_vc:Number($("mapping-out-vc").value)};
+  const rule={from_link:$("mapping-in").value,in_vc:selectedChannel($("mapping-in-vc")),
+    to_link:$("mapping-out").value,out_vc:selectedChannel($("mapping-out-vc"))};
   const rules=mappingRouter.vc_mappings??=[];
   if(rules.some(item=>mappingKey(item)===mappingKey(rule))){$("mapping-status").textContent="这条转换已经存在";return;}
   rules.push(rule);persist();drawMappings();$("mapping-status").textContent="已添加转换";
@@ -455,8 +477,26 @@ function setVCNote(link,id,note){
   else if(link.vc_notes)delete link.vc_notes[id];
 }
 function refreshLink(){
-  persist();drawLinkVCs();renderDetails();
+  persist();drawLinkVCs();updateLinkFlow();drawWires();renderDetails();
 }
+function updateLinkFlow(){
+  $("link-flow").value=editingLink.flow_control;
+  $("ready-scope-field").hidden=editingLink.flow_control!=="ready_valid"||!editingLink.vc_ids.length;
+  $("link-ready-scope").value=editingLink.ready_scope??"shared";
+  $("link-flow-hint").textContent=isSingleChannel(editingLink)?"Valid/Ready 单通道。若添加 VC，链路会改为使用编号通道。":"";
+}
+$("link-flow").onchange=()=>{
+  editingLink.flow_control=$("link-flow").value;
+  if(editingLink.flow_control==="ready_valid")editingLink.ready_scope="shared";
+  else delete editingLink.ready_scope;
+  const removed=pruneMappings(model);
+  refreshLink();
+  $("link-status").textContent="已更新流控方式"+(removed?"，并移除 "+removed+" 条失效转换":"");
+};
+$("link-ready-scope").onchange=()=>{
+  editingLink.ready_scope=$("link-ready-scope").value;
+  persist();$("link-status").textContent="已保存 Ready 范围";
+};
 function drawLinkVCs(){
   const body=$("link-vc-body");
   body.replaceChildren();
@@ -484,6 +524,7 @@ function drawLinkVCs(){
     remove.onclick=()=>{
       editingLink.vc_ids=editingLink.vc_ids.filter(value=>value!==id);
       delete editingLink.vc_depths[id];
+      if(isSingleChannel(editingLink))editingLink.ready_scope="shared";
       setVCNote(editingLink,id,"");
       const removed=pruneMappings(model);
       refreshLink();
@@ -494,11 +535,11 @@ function drawLinkVCs(){
 }
 function openLink(link){
   editingLink=link;
-  $("link-title").textContent=linkLabel(link)+" 的 VC";
+  $("link-title").textContent=linkLabel(link)+" 的链路配置";
   $("link-vc-depth").value=4;
   $("link-vc-id").value=$("link-vc-note").value="";
   $("link-status").textContent="";
-  drawLinkVCs();$("link-dialog").showModal();
+  drawLinkVCs();updateLinkFlow();$("link-dialog").showModal();
 }
 $("link-vc-add").onclick=()=>{
   const id=$("link-vc-id").valueAsNumber;
@@ -509,9 +550,10 @@ $("link-vc-add").onclick=()=>{
   if(editingLink.vc_ids.length>=64){$("link-status").textContent="每条连线最多可添加 64 个 VC";return;}
   editingLink.vc_ids.push(id);editingLink.vc_ids.sort((a,b)=>a-b);
   editingLink.vc_depths[id]=depth;
+  const removed=pruneMappings(model);
   setVCNote(editingLink,id,$("link-vc-note").value);
   $("link-vc-id").value=$("link-vc-note").value="";
-  refreshLink();$("link-vc-id").focus();$("link-status").textContent="已新增编号 "+id;
+  refreshLink();$("link-vc-id").focus();$("link-status").textContent="已新增编号 "+id+(removed?"，并移除 "+removed+" 条失效转换":"");
 };
 $("link-vc-id").onkeydown=$("link-vc-depth").onkeydown=$("link-vc-note").onkeydown=event=>{
   if(event.key==="Enter"){event.preventDefault();$("link-vc-add").click();}

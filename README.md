@@ -13,6 +13,8 @@
 | 配置路由器转换 | 双击路由器，从进线和出线中分别选择链路与 VC，再添加转换。多条转换可以共用输入或输出。 |
 | 保存与恢复 | 编辑进度保存在浏览器。可以导出 JSON 并重新导入。 |
 
+双击链路可选择 Credit 或 Valid/Ready。Valid/Ready 未配置 VC 时在转换区显示为「单通道」；配置 VC 后可选择共享 Ready 或按 VC 独立 Ready。
+
 一条有向链路只配置一份 VC 列表。这份列表在起点路由器作为输出候选，在终点路由器作为输入候选。删除某条链路的 VC 会移除引用该编号的转换。
 
 ## JSON 文件
@@ -21,8 +23,8 @@
 | --- | --- |
 | `schema_version` | 当前为 3 |
 | `routers[]` | 路由器编号、画布位置和 `vc_mappings` 转换规则 |
-| `links[]` | 链路编号 `id`、两个端点 `from` 和 `to`、VC 编号 `vc_ids`、按 VC 编号索引的深度 `vc_depths` 及可选备注 `vc_notes` |
-| `vc_mappings[]` | 输入链路 `from_link` 和编号 `in_vc`，输出链路 `to_link` 和编号 `out_vc` |
+| `links[]` | 链路编号 `id`、两个端点 `from` 和 `to`、流控 `flow_control`、可选的 `ready_scope`、VC 编号 `vc_ids`、按 VC 编号索引的深度 `vc_depths` 及可选备注 `vc_notes` |
+| `vc_mappings[]` | 输入链路 `from_link` 和编号 `in_vc`，输出链路 `to_link` 和编号 `out_vc`，Valid/Ready 单通道的编号使用 `null` |
 
 旧版输入端口的 VC 配置会迁到对应的连线。旧版链路统一深度会复制给该链路上的每个已有 VC。没有物理入线的旧本地注入配置由 `legacy_local` 保留，可通过实际连线重新建立转换。
 
