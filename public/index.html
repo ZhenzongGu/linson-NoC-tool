@@ -14,6 +14,8 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 .mapping-records{overflow-x:auto;border:1px solid var(--line);border-radius:8px}.mapping-records table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:.875rem}.mapping-records :is(th,td){padding:.48rem .55rem;text-align:left}.mapping-records th{background:#edf2f6;color:var(--muted);font-weight:600}.mapping-records tbody tr+tr td{border-top:1px solid var(--line)}.mapping-records :is(th,td):nth-child(3){border-left:1px solid var(--line)}.mapping-records td:last-child{text-align:right}.mapping-records button{padding:.23rem .45rem}.vc-tag{display:inline-block;min-width:1.8rem;text-align:center;padding:.12rem .3rem;border-radius:5px;background:#e8eef6;color:#244c73;font-variant-numeric:tabular-nums}.vc-tag.output{background:#e3f3ee;color:#125c53}
 .node.endpoint{border-style:dashed;border-color:#8a5921;background:#fff1dc;color:#674514}.node.endpoint.selected{background:#785321;color:white;border-color:#785321}
 .topology-meta{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:.35rem .85rem}.wire-key{display:inline-flex;align-items:center;gap:.34rem;white-space:nowrap}.wire-key::before{content:"";width:1.1rem;border-top:3px solid var(--wire-color)}.wire-key.in{--wire-color:#235fc7}.wire-key.out{--wire-color:#ac4a12}.wire-info{position:absolute;right:.65rem;top:.65rem;max-width:calc(100% - 1.3rem);background:white;border:1px solid var(--line);border-radius:8px;padding:.35rem .55rem;color:var(--ink);font-size:.875rem;pointer-events:none}
+.node{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.resize-grip{position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 45%,currentColor 46% 54%,transparent 55% 66%,currentColor 67% 75%,transparent 76%)}
 </style>
 </head>
 <body>
@@ -193,6 +195,8 @@ function validate(model){
     if(!router||!validId(router.id)||routers.has(router.id)||
        ![router.x,router.y].every(n=>Number.isFinite(n)&&n>=.06&&n<=.94))throw Error("路由器编号或位置无效");
     router.kind??="router";
+    if((router.width!==undefined&&(!Number.isInteger(router.width)||router.width<48||router.width>300))||
+       (router.height!==undefined&&(!Number.isInteger(router.height)||router.height<38||router.height>240)))throw Error("节点尺寸无效");
     if(!["router","endpoint"].includes(router.kind))throw Error("未知的节点类型");
     routers.add(router.id);
   }
@@ -277,17 +281,22 @@ const stage = $("stage"), canvas = $("wires");
 const say = (text) => { $("status").textContent=text; };
 const routerAt = id => model.routers.find(node=>node.id===id);
 function persist(){ try{localStorage.setItem(storageKey,JSON.stringify(model));}catch{} }
-function center(value,size){const margin=Math.min(30,size/2);return Math.max(margin,Math.min(size-margin,value*size));}
+function nodeBox(router,width,height){
+  const w=Math.min(router.width??48,width),h=Math.min(router.height??38,height);
+  const x=Math.max(w/2,Math.min(width-w/2,router.x*width));
+  const y=Math.max(h/2,Math.min(height-h/2,router.y*height));
+  return {x,y,w,h};
+}
 function positionNode(node,router){
-  node.style.left="clamp(30px, "+router.x*100+"%, calc(100% - 30px))";
-  node.style.top="clamp(30px, "+router.y*100+"%, calc(100% - 30px))";
+  const {x,y,w,h}=nodeBox(router,stage.clientWidth,stage.clientHeight);
+  Object.assign(node.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px"});
 }
 function layoutLinks(nodes,links,width,height){
-  const positions=new Map(nodes.map(node=>[node.id,{x:center(node.x,width),y:center(node.y,height)}]));
+  const positions=new Map(nodes.map(node=>[node.id,nodeBox(node,width,height)]));
   const sides=new Map(), endpoints=new Map(), result=new Map();
   function collect(link,id,other,source){
     const a=positions.get(id),b=positions.get(other),dx=b.x-a.x,dy=b.y-a.y;
-    const verticalSide=Math.abs(dx)>=Math.abs(dy);
+    const verticalSide=Math.abs(dx)*(a.h+b.h)>=Math.abs(dy)*(a.w+b.w);
     const sign=Math.sign(verticalSide?dx:dy)||1;
     const key=JSON.stringify([id,verticalSide,sign]);
     if(!sides.has(key))sides.set(key,[]);
@@ -297,7 +306,6 @@ function layoutLinks(nodes,links,width,height){
   }
   for(const link of links){
     const a=positions.get(link.from),b=positions.get(link.to);
-    if(Math.hypot(b.x-a.x,b.y-a.y)<58)continue;
     endpoints.set(link,{});
     collect(link,link.from,link.to,true);
     collect(link,link.to,link.from,false);
@@ -305,10 +313,10 @@ function layoutLinks(nodes,links,width,height){
   for(const group of sides.values()){
     group.sort((a,b)=>a.order-b.order||a.link.id.localeCompare(b.link.id));
     group.forEach(({link,a,verticalSide,sign,source},index)=>{
-      const spacing=Math.min(15,(verticalSide?38:48)/Math.max(1,group.length-1));
+      const spacing=Math.min(15,((verticalSide?a.h:a.w)-10)/Math.max(1,group.length-1));
       const offset=(index-(group.length-1)/2)*spacing;
-      const x=a.x+(verticalSide?sign*32:offset);
-      const y=a.y+(verticalSide?offset:sign*25);
+      const x=a.x+(verticalSide?sign*(a.w/2+3):offset);
+      const y=a.y+(verticalSide?offset:sign*(a.h/2+3));
       endpoints.get(link)[source?"start":"end"]={x,y};
     });
   }
@@ -375,7 +383,7 @@ function drawWires(){
     ctx.setLineDash(link.flow_control==="ready_valid"?[7,5]:[]);
     ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
     ctx.beginPath();ctx.moveTo(x2,y2);
-    const size=Math.min(geometry.length,active?23:incoming||outgoing?19:16);
+    const size=Math.min(geometry.length,active?12:10);
     const half=size*.52;
     ctx.lineTo(x2-ux*size-uy*half,y2-uy*size+ux*half);
     ctx.lineTo(x2-ux*size+uy*half,y2-uy*size-ux*half);ctx.closePath();ctx.fill();
@@ -423,20 +431,35 @@ function render(){
     node.title=nodeKind(router)+" "+router.id;
     node.setAttribute("aria-pressed",router.id===selected);
     let drag=null, moved=false;
+    const grip=document.createElement("span");
+    if(router.id===selected&&!connecting){
+      grip.className="resize-grip";grip.title="拖动调整宽高，双击恢复默认大小";
+      grip.ondblclick=e=>{e.stopPropagation();delete router.width;delete router.height;persist();render();};
+      node.append(grip);
+    }
     node.onclick=()=>{ if(!moved) selectRouter(router); moved=false; };
     node.ondblclick=()=>{if(!connecting)openMappings(router);};
     node.onpointerdown=event=>{
       if(connecting||event.button!==0) return;
-      moved=false;drag={x:event.clientX,y:event.clientY,startX:router.x,startY:router.y};
-      node.setPointerCapture(event.pointerId);
+      const resize=event.target===grip;
+      moved=resize;
+      const {x,y,w,h}=nodeBox(router,stage.clientWidth,stage.clientHeight);
+      drag={x:event.clientX,y:event.clientY,resize,w,h,left:x-w/2,top:y-h/2};
+      event.target.setPointerCapture(event.pointerId);
     };
     node.onpointermove=event=>{
       if(!drag) return;
       const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
       if(!moved&&Math.hypot(dx,dy)<4) return;
       moved=true;
-      router.x=Math.min(.94,Math.max(.06,drag.startX+dx/stage.clientWidth));
-      router.y=Math.min(.94,Math.max(.06,drag.startY+dy/stage.clientHeight));
+      if(drag.resize){
+        router.width=Math.max(48,Math.round(Math.min(300,stage.clientWidth-drag.left,drag.w+dx)));
+        router.height=Math.max(38,Math.round(Math.min(240,stage.clientHeight-drag.top,drag.h+dy)));
+      }
+      const x=drag.left+(drag.resize?router.width/2:drag.w/2+dx);
+      const y=drag.top+(drag.resize?router.height/2:drag.h/2+dy);
+      router.x=Math.min(.94,Math.max(.06,x/stage.clientWidth));
+      router.y=Math.min(.94,Math.max(.06,y/stage.clientHeight));
       positionNode(node,router);
       drawWires();
     };
@@ -663,7 +686,10 @@ $("export").onclick=()=>{
   const link=document.createElement("a");link.href=url;link.download="noc-topology.json";link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);say("已导出拓扑和输入 VC 参数");
 };
-new ResizeObserver(drawWires).observe(stage);
+new ResizeObserver(()=>{
+  for(const node of $("nodes").children)positionNode(node,routerAt(node.dataset.router));
+  drawWires();
+}).observe(stage);
 render();
 </script>
 </body>
