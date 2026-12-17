@@ -10,7 +10,7 @@ body{min-height:100dvh;display:flex;flex-direction:column}main{width:100%;max-wi
 dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);border:1px solid var(--line);border-radius:14px;padding:0;color:var(--ink);box-shadow:0 16px 55px #10283b44}dialog::backdrop{background:#10283b88}dialog .side{gap:.7rem}.mapping-list{list-style:none;margin:0;padding:0;display:grid;gap:.35rem}.mapping-list li{padding:.4rem .55rem;border:1px solid var(--line);border-radius:8px}.mapping-list span{overflow-wrap:anywhere}.mapping-form select,.mapping-form input{width:100%;min-width:0}
 @media(max-width:800px){main{display:block}.layout{min-height:0}#stage{min-height:clamp(300px,58dvh,560px)}}
 .vc-table-wrap{overflow-x:auto}.vc-table{width:100%;border-collapse:collapse;margin-top:.4rem;font-size:.875rem}.vc-table th,.vc-table td{border-bottom:1px solid var(--line);padding:.4rem;text-align:left}.vc-table th{background:#edf2f6}.vc-table :is(input,button){font-size:inherit;padding:.35rem .45rem}.vc-table td:nth-child(2){min-width:5rem}.vc-table td:nth-child(3){width:100%;min-width:8rem}.vc-table td:last-child{white-space:nowrap}
-.link-vcs td:nth-child(1){min-width:5rem}.link-vcs td:nth-child(2){width:100%;min-width:8rem}.link-vcs td:nth-child(3){width:auto;min-width:0}.link-hot{cursor:pointer}
+.link-vcs td:nth-child(1),.link-vcs td:nth-child(2){min-width:5.25rem;width:auto}.link-vcs td:nth-child(3){width:100%;min-width:8rem}.link-hot{cursor:pointer}
 </style>
 </head>
 <body>
@@ -35,12 +35,11 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <dialog id="link-dialog" aria-labelledby="link-title">
 <div class="bar"><h2 id="link-title">链路 VC</h2><form method="dialog"><button>关闭</button></form></div>
 <div class="side mapping-form">
-<label class="field">缓冲深度（flit / VC）<input id="link-depth" type="number" min="1" max="4096"></label>
 <div class="vc-table-wrap">
 <table class="vc-table link-vcs">
-<thead><tr><th scope="col">VC 编号</th><th scope="col">备注</th><th scope="col">操作</th></tr></thead>
+<thead><tr><th scope="col">VC 编号</th><th scope="col">深度（flit）</th><th scope="col">备注</th><th scope="col">操作</th></tr></thead>
 <tbody id="link-vc-body"></tbody>
-<tfoot><tr><td><input id="link-vc-id" aria-label="新增 VC 编号" type="number" min="0" max="65535"></td><td><input id="link-vc-note" aria-label="新增 VC 备注" maxlength="200" placeholder="备注（可选）"></td><td><button id="link-vc-add">新增</button></td></tr></tfoot>
+<tfoot><tr><td><input id="link-vc-id" aria-label="新增 VC 编号" type="number" min="0" max="65535"></td><td><input id="link-vc-depth" aria-label="新增 VC 深度" type="number" min="1" max="4096" value="4"></td><td><input id="link-vc-note" aria-label="新增 VC 备注" maxlength="200" placeholder="备注（可选）"></td><td><button id="link-vc-add">新增</button></td></tr></tfoot>
 </table></div>
 <p id="link-status" class="hint" role="status"></p>
 </div>
@@ -181,9 +180,17 @@ function validate(model){
   const links=new Map();
   for(const link of model.links){
     if(!link||!validId(link.id)||links.has(link.id)||!routers.has(link.from)||!routers.has(link.to)||
-       link.from===link.to||!int(link.depth,1,4096)||!Array.isArray(link.vc_ids)||link.vc_ids.length>64||
+       link.from===link.to||!Array.isArray(link.vc_ids)||link.vc_ids.length>64||
        new Set(link.vc_ids).size!==link.vc_ids.length||!link.vc_ids.every(id=>int(id,0,65535)))
       throw Error("链路、缓冲深度或 VC 编号无效");
+    if(link.vc_depths===undefined&&int(link.depth,1,4096)){
+      link.vc_depths=Object.fromEntries(link.vc_ids.map(id=>[id,link.depth]));
+    }
+    if(!link.vc_depths||typeof link.vc_depths!=="object"||Array.isArray(link.vc_depths)||
+       Object.keys(link.vc_depths).length!==link.vc_ids.length||
+       !link.vc_ids.every(id=>Object.hasOwn(link.vc_depths,id)&&int(link.vc_depths[id],1,4096)))
+      throw Error("每个 VC 都需要一个 1–4096 flit 的缓冲深度");
+    delete link.depth;
     if(link.vc_notes!==undefined&&(!link.vc_notes||typeof link.vc_notes!=="object"||Array.isArray(link.vc_notes)||
        !Object.entries(link.vc_notes).every(([id,note])=>link.vc_ids.some(vc=>String(vc)===id)&&
         typeof note==="string"&&note.length<=200)))throw Error("VC 备注无效");
@@ -218,7 +225,7 @@ function addLink(model, source, target) {
   if (source === target || model.links.some(link=>link.from===source.id&&link.to===target.id)) return false;
   let number=0;
   while(model.links.some(link=>link.id==="L"+number))number++;
-  model.links.push({id:"L"+number,from:source.id,to:target.id,depth:4,vc_ids:[]});
+  model.links.push({id:"L"+number,from:source.id,to:target.id,vc_ids:[],vc_depths:{}});
   return true;
 }
 function removeLink(link){
@@ -446,6 +453,17 @@ function drawLinkVCs(){
   for(const id of editingLink.vc_ids){
     const row=body.insertRow();
     row.insertCell().textContent=String(id);
+    const depth=document.createElement("input");
+    depth.type="number";depth.min=1;depth.max=4096;depth.value=editingLink.vc_depths[id];
+    depth.setAttribute("aria-label","VC "+id+" 的缓冲深度");
+    depth.onchange=()=>{
+      const value=depth.valueAsNumber;
+      if(!int(value,1,4096)){
+        depth.value=editingLink.vc_depths[id];$("link-status").textContent="深度须为 1–4096 的整数";return;
+      }
+      editingLink.vc_depths[id]=value;persist();$("link-status").textContent="已保存编号 "+id+" 的缓冲深度";
+    };
+    row.insertCell().append(depth);
     const note=document.createElement("input");
     note.maxLength=200;note.placeholder="备注（可选）";note.value=editingLink.vc_notes?.[id]??"";
     note.setAttribute("aria-label","VC "+id+" 的备注");
@@ -455,6 +473,7 @@ function drawLinkVCs(){
     remove.setAttribute("aria-label","删除 VC "+id);
     remove.onclick=()=>{
       editingLink.vc_ids=editingLink.vc_ids.filter(value=>value!==id);
+      delete editingLink.vc_depths[id];
       setVCNote(editingLink,id,"");
       const removed=pruneMappings(model);
       refreshLink();
@@ -466,29 +485,25 @@ function drawLinkVCs(){
 function openLink(link){
   editingLink=link;
   $("link-title").textContent=linkLabel(link)+" 的 VC";
-  $("link-depth").value=link.depth;
+  $("link-vc-depth").value=4;
   $("link-vc-id").value=$("link-vc-note").value="";
   $("link-status").textContent="";
   drawLinkVCs();$("link-dialog").showModal();
 }
-$("link-depth").onchange=()=>{
-  const depth=$("link-depth").valueAsNumber;
-  if(!int(depth,1,4096)){
-    $("link-depth").value=editingLink.depth;$("link-status").textContent="深度须为 1–4096 的整数";return;
-  }
-  editingLink.depth=depth;persist();$("link-status").textContent="已保存缓冲深度";
-};
 $("link-vc-add").onclick=()=>{
   const id=$("link-vc-id").valueAsNumber;
+  const depth=$("link-vc-depth").valueAsNumber;
   if(!int(id,0,65535)){$("link-status").textContent="请输入 0–65535 的整数编号";return;}
+  if(!int(depth,1,4096)){$("link-status").textContent="深度须为 1–4096 的整数";return;}
   if(editingLink.vc_ids.includes(id)){$("link-status").textContent="已有编号 "+id;return;}
   if(editingLink.vc_ids.length>=64){$("link-status").textContent="每条连线最多可添加 64 个 VC";return;}
   editingLink.vc_ids.push(id);editingLink.vc_ids.sort((a,b)=>a-b);
+  editingLink.vc_depths[id]=depth;
   setVCNote(editingLink,id,$("link-vc-note").value);
   $("link-vc-id").value=$("link-vc-note").value="";
   refreshLink();$("link-vc-id").focus();$("link-status").textContent="已新增编号 "+id;
 };
-$("link-vc-id").onkeydown=$("link-vc-note").onkeydown=event=>{
+$("link-vc-id").onkeydown=$("link-vc-depth").onkeydown=$("link-vc-note").onkeydown=event=>{
   if(event.key==="Enter"){event.preventDefault();$("link-vc-add").click();}
 };
 function replace(next){model=next; selected=model.routers[0]?.id;connecting=false;sourceId=undefined;persist();render();}
@@ -529,7 +544,7 @@ $("file").onchange=async()=>{
 $("export").onclick=()=>{
   const url=URL.createObjectURL(new Blob([JSON.stringify(validate(model),null,2)+"\n"],{type:"application/json"}));
   const link=document.createElement("a");link.href=url;link.download="noc-topology.json";link.click();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);say("已导出拓扑、链路 VC 和转换关系");
+  setTimeout(()=>URL.revokeObjectURL(url),1000);say("已导出拓扑和输入 VC 参数");
 };
 new ResizeObserver(drawWires).observe(stage);
 render();
