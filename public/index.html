@@ -10,6 +10,7 @@ body{min-height:100dvh;display:flex;flex-direction:column}main{width:100%;max-wi
 dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);border:1px solid var(--line);border-radius:14px;padding:0;color:var(--ink);box-shadow:0 16px 55px #10283b44}dialog::backdrop{background:#10283b88}dialog .side{gap:.7rem}.mapping-list{list-style:none;margin:0;padding:0;display:grid;gap:.35rem}.mapping-list li{padding:.4rem .55rem;border:1px solid var(--line);border-radius:8px}.mapping-list span{overflow-wrap:anywhere}.mapping-form select,.mapping-form input{width:100%;min-width:0}
 @media(max-width:800px){main{display:block}.layout{min-height:0}#stage{min-height:clamp(300px,58dvh,560px)}}
 .vc-table-wrap{overflow-x:auto}.vc-table{width:100%;border-collapse:collapse;margin-top:.4rem;font-size:.875rem}.vc-table th,.vc-table td{border-bottom:1px solid var(--line);padding:.4rem;text-align:left}.vc-table th{background:#edf2f6}.vc-table :is(input,button){font-size:inherit;padding:.35rem .45rem}.vc-table td:nth-child(2){min-width:5rem}.vc-table td:nth-child(3){width:100%;min-width:8rem}.vc-table td:last-child{white-space:nowrap}
+.available-vcs{border:1px solid var(--line);border-radius:8px}.available-vcs summary{cursor:pointer;font-weight:700;padding:.6rem .75rem}.available-vcs[open] summary{border-bottom:1px solid var(--line)}.available-vcs .vc-table-wrap{padding:0 .65rem .65rem}.vc-table :is(th,td):first-child{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -25,8 +26,13 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <div class="side mapping-form">
 <p class="hint">多个输入映射到同一输出表示合并，同一输入映射到多个输出表示拆分。</p>
 <div class="cols"><label class="field">输入端口<select id="mapping-in"></select></label><label class="field">输出链路<select id="mapping-out"></select></label></div>
-<section class="vc-table-wrap" aria-labelledby="available-vc-title">
-<h2 id="available-vc-title">可用 VC</h2>
+<div class="cols"><label class="field">输入 VC<select id="mapping-in-vc"></select></label><label class="field">下游 VC<select id="mapping-out-vc"></select></label></div>
+<button id="mapping-add" class="primary">添加转换</button>
+<p id="mapping-status" class="hint" role="status"></p>
+<ul id="mapping-list" class="mapping-list" aria-label="已配置的 VC 转换"></ul>
+<details id="available-vcs" class="available-vcs">
+<summary id="available-vc-title">可用 VC</summary>
+<div class="vc-table-wrap" aria-labelledby="available-vc-title">
 <table class="vc-table">
 <thead><tr><th scope="col">方向</th><th scope="col">编号</th><th scope="col">备注</th><th scope="col">操作</th></tr></thead>
 <tbody id="vc-table-body"></tbody>
@@ -35,11 +41,8 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <tr><th scope="row">下游</th><td><input id="vc-id-out" aria-label="新增下游编号" type="number" min="0" max="65535" step="1"></td><td><input id="vc-note-out" aria-label="新增下游备注" maxlength="200" placeholder="备注（可选）"></td><td><button id="vc-add-out">新增</button></td></tr>
 </tfoot>
 </table>
-</section>
-<div class="cols"><label class="field">输入 VC<select id="mapping-in-vc"></select></label><label class="field">下游 VC<select id="mapping-out-vc"></select></label></div>
-<button id="mapping-add" class="primary">添加转换</button>
-<p id="mapping-status" class="hint" role="status"></p>
-<ul id="mapping-list" class="mapping-list" aria-label="已配置的 VC 转换"></ul>
+</div>
+</details>
 </div>
 </dialog>
 <script>
@@ -361,6 +364,7 @@ function drawMappings(){
 }
 function openMappings(router){
   mappingRouter=router;
+  $("available-vcs").open=false;
   for(const [side] of vcSides){$("vc-id-"+side).value="";$("vc-note-"+side).value="";}
   mappingOutputs=model.links.filter(link=>link.from===router.id);
   $("mapping-title").textContent=router.id+" 的 VC 转换";
