@@ -40,4 +40,17 @@ for(const shared of [0,1]){
 }
 v=run([[0,2,1,1,0],[0,2,1,1,0],[1,2,1,1,0]],[],20,2);
 assert(v(0,2)&&v(1,2));assert.equal(v(-1,1),20);
+const s=new WebAssembly.Instance(kernel).exports;
+s.channel(0,4,0,0,0);
+s.channel(1,1,0,1,1);
+s.channel(2,2,0,1,0);
+s.channel(2,4,0,1,0);
+for(let i=0;i<3;i++){
+  s.relation(0,i+1,0);
+  assert.equal(s.flow(i,i===1?60:3,i===2?4:1,i+3,3),i);
+  s.hop(0);s.hop(i+1);
+}
+for(let i=0;i<100;i++)s.step(1,0);
+assert.deepEqual([0,1,2].map(i=>s.flowValue(i,1)),[3,4,5]);
+assert.deepEqual([1,2,3].map(i=>s.statValue(i,2)),[9,12,15]);
 console.log("Simulation checks passed");

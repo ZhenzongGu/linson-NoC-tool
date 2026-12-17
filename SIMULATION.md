@@ -1,5 +1,13 @@
 # 周期仿真与 C++ 导出
 
+## 端口定向发包
+
+在「端口流量」或双击物理链路后的「配置此端口流量」中，为每个源链路及 VC 分别添加目标端点输入链路、目标 VC、包数和每包 Flit 数。无 VC 的 Valid/Ready 选择单通道。配置保存在源链路的 traffic 数组中。删除关联端口或 VC 会删除对应流。相同源和目的组合再次添加会覆盖参数。
+
+选择「按端口流量配置」时，周期模式设置相邻包开始注入的最小周期差。随机模式按百分比在每个可发包周期尝试启动新包，使用固定种子。突发模式设置每次连续发送的包数和两次突发之间的空闲周期。背压时等待，达到目标包数停止注入。仿真到达周期上限即结束，部分包可能仍在途。仅完整包计入包统计。
+
+路径按已配置 VC 转换的最少跳数确定，同长路径按规则顺序选择。定向流由指定链路直接注入，到达目标端点后消费。输入等待输出仍会限制消费，不自动产生响应包。包由固定数量的 Flit 组成，允许不同流的 Flit 交错，未建模包级锁定。最多 4096 条流、262144 个路径通道和 1048576 个缓冲槽。下文的自动响应与全局注入规则适用于非定向模式。
+
 在画布下方进入「周期仿真」。载入示例会覆盖当前浏览器保存的拓扑，请先导出 JSON。示例为 E0 经 Credit 链路到 R0，再经 Valid/Ready 链路到 E1。设置仿真周期 12、注入间隔 2、注入周期数 6，运行后应得到注入 3、送达 3、在途 0。单步执行一个周期，暂停后可继续。修改参数或保存拓扑会重置运行状态。
 
 选择「生成 C++」后下载 topology.cpp。该文件包含内核、当前拓扑和运行参数，无第三方运行库依赖。从初始空队列开始运行，不包含浏览器中的中途状态。
@@ -26,6 +34,6 @@ g++ -std=c++17 -O2 topology.cpp -o noc-sim
 网页通过 HTTP 加载同源文件。public/simulation.js 将相同的通道和规则列表传给 WebAssembly 和 C++ 生成器。修改 public/simulator.cpp 后在仓库根目录用 Zig 0.13.0 重建并提交 wasm 文件。
 
 ```sh
-zig c++ -target wasm32-freestanding -std=c++17 -O2 -nostdlib -fno-exceptions -fno-rtti -Wl,--no-entry -Wl,--export=channel -Wl,--export=relation -Wl,--export=step -Wl,--export=statValue public/simulator.cpp -o public/simulator.wasm
+zig c++ -target wasm32-freestanding -std=c++17 -O2 -nostdlib -fno-exceptions -fno-rtti -Wl,--no-entry -Wl,--export=channel -Wl,--export=relation -Wl,--export=step -Wl,--export=statValue -Wl,--export=flow -Wl,--export=hop -Wl,--export=flowValue public/simulator.cpp -o public/simulator.wasm
 node tests/test-sim.cjs
 ```

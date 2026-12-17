@@ -26,7 +26,12 @@ function buildSimulation(topology, source){
   if(!queues.some(q=>q.args[2]&&!q.response))warnings.push("没有可注入通道，请选择注入链路或连接端点");
   const missing=queues.filter(q=>!q.args[3]&&!q.route);
   if(missing.length)warnings.push(missing.length+" 个路由器输入通道没有转换，收到数据后将阻塞");
-  return {queues,rules,warnings};
+  const flows=source===directed?planTraffic(topology,queues,rules,ids,key):[];
+  if(flows.length){
+    warnings.length=0;
+    if(rules.some(r=>r[2]===2))warnings.push("定向包到达目的端点即结束，不自动生成响应包");
+  }
+  return {queues,rules,warnings,flows};
 }
 function simulationCode(core,plan,cycles,period,duration){
   const lines=[core,"","int main() {"];
@@ -35,10 +40,16 @@ function simulationCode(core,plan,cycles,period,duration){
     lines.push("    channel("+q.args.join(", ")+");");
   }
   for(const r of plan.rules)lines.push("    relation("+r.join(", ")+");");
+  for(const f of plan.flows){
+    lines.push("    // "+f.source+" => "+f.destination,"    flow("+f.args.join(", ")+");");
+    for(const i of f.path)lines.push("    hop("+i+");");
+  }
   lines.push("    for(int t=0;t<"+cycles+";t++) step("+period+", "+duration+");",
     '    std::printf("cycles=%d injected=%d delivered=%d idle=%d\\n",tick,injected,delivered,idle);',
     '    std::puts("link,vc,used,free,transfers,released,blocked_cycles");');
   plan.queues.forEach((q,i)=>lines.push('    std::printf("'+q.link.id+','+(q.vc??"single")+',%d,%d,%d,%d,%d\\n",'+[0,1,2,3,4].map(k=>"statValue("+i+","+k+")").join(", ")+');'));
+  if(plan.flows.length)lines.push('    std::puts("flow,target_packets,injected_packets,delivered_packets");',
+    '    for(int i=0;i<nf;i++) std::printf("%d,%d,%d,%d\\n",i,flows[i].target,flowValue(i,0),flowValue(i,1));');
   return lines.concat("}","").join("\n");
 }
 (()=>{
@@ -51,7 +62,8 @@ function simulationCode(core,plan,cycles,period,duration){
   }
   function reset(){
     pause();revision++;sim=null;blockedLinks.clear();drawWires();
-    $("sim-data").replaceChildren();$("sim-code").value="";
+    $("sim-data").replaceChildren();$("sim-code").value="";$("packet-panel").hidden=true;
+    for(const id of ["sim-period","sim-duration"])$(id).parentElement.hidden=$("sim-source").value===directed;
     $("sim-stats").textContent="尚未运行";
     report("双击节点配置转换或依赖。无转换的路由器输入会阻塞。");
   }
@@ -59,7 +71,10 @@ function simulationCode(core,plan,cycles,period,duration){
     reset();
     const s=$("sim-source"),v=s.value;
     s.replaceChildren(new Option("所有端点输出",""),...model.links.map(l=>new Option(linkLabel(l),l.id)));
-    if(byId(v))s.value=v;
+    if(trafficRows(model).length){
+      s.prepend(new Option("按端口流量配置",directed));s.value=directed;
+    }else if(byId(v))s.value=v;
+    reset();
   }
   window.addEventListener("topology-change",refresh);
   fields.forEach(id=>$(id).oninput=reset);
@@ -79,6 +94,7 @@ function simulationCode(core,plan,cycles,period,duration){
   };
   function configure(){
     const nums=fields.slice(1).map(id=>{
+      if($("sim-source").value===directed&&id!=="sim-cycles")return id==="sim-period"?1:0;
       if(!$(id).checkValidity()||!$(id).value)throw Error("请检查周期参数，仿真周期和注入间隔至少为 1");
       return $(id).valueAsNumber;
     });
@@ -104,6 +120,15 @@ function simulationCode(core,plan,cycles,period,duration){
       rows.append(row);
     });
     $("sim-data").replaceChildren(rows);drawWires();
+    if(plan.flows.length){
+      $("packet-panel").hidden=false;$("packet-data").replaceChildren();
+      plan.flows.forEach((f,i)=>{
+        const row=$("packet-data").insertRow();
+        for(const value of [f.source,f.destination,f.args[3],sim.flowValue(i,0),sim.flowValue(i,1)])row.insertCell().textContent=value;
+      });
+      $("sim-stats").textContent+="（Flit）";
+      if(t>=settings[0]&&plan.flows.some((f,i)=>sim.flowValue(i,1)<f.args[3]))plan.warnings.push("尚有数据包未送达，请检查阻塞或增加仿真周期");
+    }
     report([...plan.warnings,...(sent>done&&idle>=16?["连续 16 周期以上无传输，可能死锁，请检查红色链路和未配置的转换"]:[])].join("；")||"红色表示上一周期有输入未能释放");
     if(t>=settings[0])pause();
   }
@@ -118,6 +143,10 @@ function simulationCode(core,plan,cycles,period,duration){
         sim=instance.exports;
         for(const q of plan.queues)if(sim.channel(...q.args)<0)throw Error("通道参数无效");
         for(const r of plan.rules)if(sim.relation(...r)<0)throw Error("依赖参数无效");
+        for(const f of plan.flows){
+          if(sim.flow(...f.args)<0)throw Error("流量配置超限");
+          for(const i of f.path)if(sim.hop(i)<0)throw Error("路径配置超限");
+        }
       }
       if(sim.statValue(-1,0)>=settings[0]){report("仿真已结束，点击重置后可重新运行");return;}
       function advance(){
