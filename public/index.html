@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NoC 拓扑编辑器</title>
+<style>
+:root{font:16px "Inter","Microsoft YaHei UI",system-ui,sans-serif;color:#16283c;background:#edf2f6;--ink:#16283c;--muted:#4f657c;--line:#c9d5e2;--paper:#fff;--accent:#125c53}
+*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit}button,select,input{border:1px solid var(--line);border-radius:8px;background:white;color:var(--ink);padding:.5rem .65rem}button{cursor:pointer}button:hover{background:#eef6f5}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #37a396;outline-offset:2px}button[disabled]{opacity:.48;cursor:default}.primary{background:var(--accent);color:white;border-color:var(--accent)}.primary:hover{background:#08483f}header{background:#10283b;color:white;padding:1rem clamp(1rem,4vw,3rem);display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}h1,h2,p{margin:0}h1{font-size:1.35rem}h2{font-size:1rem}.actions,.toolbar{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}main{max-width:1440px;margin:auto;padding:1rem clamp(.75rem,3vw,2.5rem)}.toolbar{padding:.75rem;background:var(--paper);border:1px solid var(--line);border-radius:12px;margin-bottom:.85rem}.toolbar input{width:4.2rem}.layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:.85rem}.card{background:var(--paper);border:1px solid var(--line);border-radius:12px;overflow:hidden}.bar{padding:.8rem 1rem;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:.5rem;align-items:center}.meta,#status,.hint{color:var(--muted);font-size:.875rem}#stage{position:relative;height:clamp(360px,65vh,700px);overflow:hidden;background-color:#f8fbfe;background-image:radial-gradient(#b8c9da 1px,transparent 1px);background-size:18px 18px}canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.node{position:absolute;transform:translate(-50%,-50%);min-width:48px;padding:.45rem;background:#edf6ff;border:2px solid #416a93;font-weight:700;touch-action:none;user-select:none}.node.selected{background:#125c53;color:white;border-color:#125c53}.node.source{outline:3px solid #cc841c;outline-offset:3px}.side{padding:1rem;display:grid;align-content:start;gap:1rem}.field{display:grid;gap:.35rem}.cols{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}.cols input{width:100%}.links{display:grid;gap:.35rem}.link{display:flex;align-items:center;justify-content:space-between;gap:.25rem;font-size:.875rem}.link button{padding:.2rem .45rem}.danger{color:#922d2d}.hint{line-height:1.55}#status{margin-top:.7rem;min-height:1.5rem} [hidden]{display:none!important}@media(max-width:800px){.layout{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><h1>NoC 拓扑编辑器</h1><div class="actions"><button id="open">导入 JSON</button><button id="export" class="primary">导出 JSON</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
+<main>
+<div class="toolbar"><label>列 <input id="cols" type="number" min="1" max="6" value="2"></label><label>行 <input id="rows" type="number" min="1" max="6" value="2"></label><button id="mesh">生成 Mesh</button><button id="add">添加路由器</button><button id="connect" aria-pressed="false">连接路由器</button></div>
+<div class="layout"><section class="card"><div class="bar"><h2>拓扑</h2><span class="meta" id="counts"></span></div><div id="stage" aria-label="路由器拓扑画布"><canvas id="wires" aria-hidden="true"></canvas><div id="nodes"></div></div></section>
+<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><label class="field">输入端口<select id="port"></select></label><div class="cols"><label class="field">VC 数量<input id="vc" type="number" min="1" max="64" required></label><label class="field">深度（flit / VC）<input id="depth" type="number" min="1" max="4096" required></label></div><button id="apply" class="primary">应用端口配置</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看输入端口。</p></aside></div>
+<p id="status" role="status">可拖动路由器。箭头指向下游路由器。</p>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const limits = { routers: 64, links: 512 };
+const storageKey = "noc-topology-v1";
+const localPort = () => ({ id:"local", vcs:2, depth:4 });
+const linkPort = id => ({ id, vcs:2, depth:4 });
+const int = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
+const validId = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(id);
+function validate(model) {
+  if (!model || model.schema_version !== 1 || !Array.isArray(model.routers) ||
+      !Array.isArray(model.links) || model.routers.length > limits.routers ||
+      model.links.length > limits.links) throw Error("不支持的拓扑格式或模型过大");
+  const routers = new Map();
+  for (const router of model.routers) {
+    if (!router || !validId(router.id) || routers.has(router.id) || ![router.x,router.y].every(n=>Number.isFinite(n)&&n>=.06&&n<=.94) ||
+        !Array.isArray(router.inputs)) throw Error("路由器编号、位置或输入端口无效");
+    const ports = new Set();
+    for (const port of router.inputs) {
+      if (!port || !validId(port.id) || ports.has(port.id) || !int(port.vcs,1,64) ||
+          !int(port.depth,1,4096)) throw Error("输入端口或 VC 参数无效");
+      ports.add(port.id);
+    }
+    if (!ports.has("local")) throw Error("缺少本地注入端口");
+    routers.set(router.id, new Map(router.inputs.map(port=>[port.id,port])));
+  }
+  const targets = new Map();
+  for (const link of model.links) {
+    if (!link || !routers.has(link.from) || !routers.has(link.to) || link.from===link.to ||
+        !routers.get(link.to).has(link.input) || link.input==="local") throw Error("链路端点无效");
+    const target = link.to + ":" + link.input;
+    if (targets.has(target)) throw Error("输入端口只能连接一条上游链路");
+    targets.set(target, link);
+  }
+  for (const [id,ports] of routers) for (const port of ports.keys()) {
+    if (port !== "local" && !targets.has(id+":"+port)) throw Error("发现未连接的输入端口");
+  }
+  return model;
+}
+function mesh(cols, rows) {
+  const result = { schema_version:1, routers:[], links:[] };
+  const at = (x,y) => result.routers[y*cols+x];
+  for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) result.routers.push({
+    id:"R"+(y*cols+x), x:cols===1?.5:.14+.72*x/(cols-1),
+    y:rows===1?.5:.16+.68*y/(rows-1), inputs:[localPort()]
+  });
+  function pair(a,b) { addLink(result,a,b); addLink(result,b,a); }
+  for(let y=0;y<rows;y++) for(let x=0;x<cols;x++){
+    if(x+1<cols) pair(at(x,y),at(x+1,y));
+    if(y+1<rows) pair(at(x,y),at(x,y+1));
+  }
+  return result;
+}
+function addLink(model, source, target) {
+  if (source === target || model.links.some(link=>link.from===source.id&&link.to===target.id)) return false;
+  const wanted = "from_"+source.id;
+  let input = wanted.length<=32 ? wanted : "in";
+  for(let i=1;target.inputs.some(port=>port.id===input);i++) input="in_"+i;
+  target.inputs.push(linkPort(input));
+  model.links.push({from:source.id,to:target.id,input});
+  return true;
+}
+function removeLink(link) {
+  model.links = model.links.filter(item=>item!==link);
+  const sink = model.routers.find(router=>router.id===link.to);
+  sink.inputs = sink.inputs.filter(port=>port.id!==link.input);
+}
+let model = mesh(2,2);
+try { const saved = localStorage.getItem(storageKey); if(saved) model=validate(JSON.parse(saved)); } catch {}
+let selected = model.routers[0]?.id;
+let selectedPort = "local";
+let connecting = false, sourceId;
+const stage = $("stage"), canvas = $("wires");
+const say = (text) => { $("status").textContent=text; };
+const routerAt = id => model.routers.find(node=>node.id===id);
+function persist(){ try{localStorage.setItem(storageKey,JSON.stringify(model));}catch{} }
+function drawWires(){
+  const {width,height}=stage.getBoundingClientRect();
+  const ratio=devicePixelRatio||1;
+  canvas.width=Math.round(width*ratio); canvas.height=Math.round(height*ratio);
+  const ctx=canvas.getContext("2d");
+  ctx.scale(ratio,ratio);
+  for(const {from,to} of model.links){
+    const a=routerAt(from),b=routerAt(to);
+    const dx=(b.x-a.x)*width,dy=(b.y-a.y)*height,d=Math.hypot(dx,dy);
+    if(d<58) continue;
+    const ux=dx/d,uy=dy/d,offset=7;
+    const x1=a.x*width+ux*25-uy*offset,y1=a.y*height+uy*25+ux*offset;
+    const x2=b.x*width-ux*27-uy*offset,y2=b.y*height-uy*27+ux*offset;
+    ctx.strokeStyle=from===selected||to===selected?"#287d73":"#7894af";
+    ctx.fillStyle=ctx.strokeStyle;
+    ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(x2,y2);
+    ctx.lineTo(x2-ux*9-uy*4,y2-uy*9+ux*4);
+    ctx.lineTo(x2-ux*9+uy*4,y2-uy*9-ux*4);ctx.closePath();ctx.fill();
+  }
+}
+function selectRouter(router){
+  if(connecting){
+    if(!sourceId){sourceId=router.id;say("请选择下游路由器");}
+    else if(sourceId===router.id){say("请选择另一台路由器");}
+    else if(model.links.length>=limits.links){say("已达到链路数量上限");}
+    else {
+      const from=sourceId;
+      if(addLink(model,routerAt(from),router)){
+        selected=router.id; selectedPort=model.links.at(-1).input; connecting=false;sourceId=undefined;
+        say("已连接 "+from+" → "+router.id);
+        persist();
+      } else say("这一方向的链路已经存在");
+    }
+  } else { selected=router.id;selectedPort="local"; }
+  render();
+}
+function render(){
+  $("counts").textContent=model.routers.length+" 台路由器 · "+model.links.length+" 条有向链路";
+  $("connect").classList.toggle("primary",connecting);
+  $("connect").setAttribute("aria-pressed",connecting);
+  $("connect").textContent=connecting?"取消连接":"连接路由器";
+  $("nodes").replaceChildren();
+  for(const router of model.routers){
+    const node=document.createElement("button");
+    node.className="node"+(router.id===selected?" selected":"")+(router.id===sourceId?" source":"");
+    node.textContent=router.id;node.style.left=router.x*100+"%";node.style.top=router.y*100+"%";
+    node.setAttribute("aria-pressed",router.id===selected);
+    let drag=null, moved=false;
+    node.onclick=()=>{ if(!moved) selectRouter(router); moved=false; };
+    node.onpointerdown=event=>{
+      if(connecting||event.button!==0) return;
+      moved=false;drag={x:event.clientX,y:event.clientY,startX:router.x,startY:router.y};
+      node.setPointerCapture(event.pointerId);
+    };
+    node.onpointermove=event=>{
+      if(!drag) return;
+      const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+      if(!moved&&Math.hypot(dx,dy)<4) return;
+      moved=true;
+      router.x=Math.min(.94,Math.max(.06,drag.startX+dx/stage.clientWidth));
+      router.y=Math.min(.94,Math.max(.06,drag.startY+dy/stage.clientHeight));
+      node.style.left=router.x*100+"%";node.style.top=router.y*100+"%";
+      drawWires();
+    };
+    node.onpointerup=node.onpointercancel=()=>{drag=null;if(moved)persist();};
+    $("nodes").append(node);
+  }
+  drawWires();
+  const router=routerAt(selected);
+  $("details").hidden=!router;$("empty").hidden=!!router;$("remove").disabled=!router;
+  $("router-title").textContent=router?"路由器 "+router.id:"路由器";
+  if(!router) return;
+  $("port").replaceChildren(...router.inputs.map(port=>new Option(port.id==="local"?"本地注入":port.id,port.id)));
+  if(!router.inputs.some(port=>port.id===selectedPort))selectedPort="local";
+  $("port").value=selectedPort; fillPort();
+  $("links").replaceChildren();
+  for(const link of model.links.filter(link=>link.to===selected||link.from===selected)){
+    const row=document.createElement("div");row.className="link";
+    const label=document.createElement("span");label.textContent=link.from+" → "+link.to;
+    const remove=document.createElement("button");remove.textContent="移除";remove.setAttribute("aria-label","移除 "+label.textContent);
+    remove.onclick=()=>{removeLink(link);persist();render();say("已移除链路");};
+    row.append(label,remove);$("links").append(row);
+  }
+  if(!$("links").children.length){ const empty=document.createElement("p");empty.className="hint";empty.textContent="暂无连接";$("links").append(empty); }
+}
+function fillPort(){const port=routerAt(selected).inputs.find(port=>port.id===selectedPort);$("vc").value=port.vcs;$("depth").value=port.depth;}
+$("port").onchange=()=>{selectedPort=$("port").value;fillPort();};
+$("apply").onclick=()=>{
+  const vcs=$("vc").valueAsNumber,depth=$("depth").valueAsNumber;
+  if(!int(vcs,1,64)||!int(depth,1,4096)){say("VC 数量须为 1–64，深度须为 1–4096");return;}
+  Object.assign(routerAt(selected).inputs.find(port=>port.id===selectedPort),{vcs,depth});persist();say(selected+" 输入端口已更新");
+};
+function replace(next){model=next; selected=model.routers[0]?.id; selectedPort="local";connecting=false;sourceId=undefined;persist();render();}
+$("mesh").onclick=()=>{
+  const cols=$("cols").valueAsNumber,rows=$("rows").valueAsNumber;
+  if(!int(rows,1,6)||!int(cols,1,6)){say("行和列须为 1–6 的整数");return;}
+  if(model.routers.length&&!confirm("用新的 Mesh 替换当前拓扑？"))return;
+  replace(mesh(cols,rows));say("已生成 "+cols+" × "+rows+" Mesh");
+};
+$("add").onclick=()=>{
+  if(model.routers.length>=limits.routers){say("已达到路由器数量上限");return;}
+  let i=0;while(routerAt("R"+i))i++;
+  const id="R"+i;
+  let slot=0;
+  while(slot<64&&model.routers.some(router=>Math.hypot(router.x-(.12+(slot%8)*.106),router.y-(.12+Math.floor(slot/8)*.106))<.06))slot++;
+  if(slot===64)slot=model.routers.length;
+  model.routers.push({id,x:.12+(slot%8)*.106,y:.12+Math.floor(slot/8)*.106,inputs:[localPort()]});
+  selected=id;selectedPort="local";persist();render();say("已添加 "+id);
+};
+$("remove").onclick=()=>{
+  if(!selected||!confirm("删除 "+selected+" 及其相连的链路？"))return;
+  for(const link of model.links.filter(link=>link.from===selected||link.to===selected))removeLink(link);
+  replace({schema_version:1,routers:model.routers.filter(router=>router.id!==selected),links:model.links});
+  say("已删除路由器");
+};
+$("connect").onclick=()=>{connecting=!connecting;sourceId=undefined;render();say(connecting?"请选择上游路由器":"已退出连接模式");};
+$("open").onclick=()=>$("file").click();
+$("file").onchange=async()=>{
+  const file=$("file").files[0]; if(!file)return;
+  try{
+    if(file.size>2*1024*1024)throw Error("文件超过 2 MB");
+    const next=validate(JSON.parse(await file.text()));
+    if(!model.routers.length||confirm("用导入的文件替换当前拓扑？")){replace(next);say("已导入 "+file.name);}
+  }catch(error){say("导入失败："+error.message);}
+  $("file").value="";
+};
+$("export").onclick=()=>{
+  const url=URL.createObjectURL(new Blob([JSON.stringify(validate(model),null,2)+"\n"],{type:"application/json"}));
+  const link=document.createElement("a");link.href=url;link.download="noc-topology.json";link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);say("已导出拓扑和输入 VC 参数");
+};
+new ResizeObserver(drawWires).observe(stage);
+render();
+</script>
+</body>
+</html>
