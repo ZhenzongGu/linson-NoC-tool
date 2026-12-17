@@ -13,14 +13,15 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 .link-vcs td:nth-child(1),.link-vcs td:nth-child(2){min-width:5.25rem;width:auto}.link-vcs td:nth-child(3){width:100%;min-width:8rem}.link-hot{cursor:pointer}
 .mapping-records{overflow-x:auto;border:1px solid var(--line);border-radius:8px}.mapping-records table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:.875rem}.mapping-records :is(th,td){padding:.48rem .55rem;text-align:left}.mapping-records th{background:#edf2f6;color:var(--muted);font-weight:600}.mapping-records tbody tr+tr td{border-top:1px solid var(--line)}.mapping-records :is(th,td):nth-child(3){border-left:1px solid var(--line)}.mapping-records td:last-child{text-align:right}.mapping-records button{padding:.23rem .45rem}.vc-tag{display:inline-block;min-width:1.8rem;text-align:center;padding:.12rem .3rem;border-radius:5px;background:#e8eef6;color:#244c73;font-variant-numeric:tabular-nums}.vc-tag.output{background:#e3f3ee;color:#125c53}
 .node.endpoint{border-style:dashed;border-color:#8a5921;background:#fff1dc;color:#674514}.node.endpoint.selected{background:#785321;color:white;border-color:#785321}
+.topology-meta{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:.35rem .85rem}.wire-key{display:inline-flex;align-items:center;gap:.34rem;white-space:nowrap}.wire-key::before{content:"";width:1.1rem;border-top:3px solid var(--wire-color)}.wire-key.in{--wire-color:#235fc7}.wire-key.out{--wire-color:#ac4a12}.wire-info{position:absolute;right:.65rem;top:.65rem;max-width:calc(100% - 1.3rem);background:white;border:1px solid var(--line);border-radius:8px;padding:.35rem .55rem;color:var(--ink);font-size:.875rem;pointer-events:none}
 </style>
 </head>
 <body>
 <header><h1>NoC 拓扑编辑器</h1><div class="actions"><button id="open">导入 JSON</button><button id="export" class="primary">导出 JSON</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
 <main>
 <div class="toolbar"><label>列 <input id="cols" type="number" min="1" max="6" value="2"></label><label>行 <input id="rows" type="number" min="1" max="6" value="2"></label><button id="mesh">生成 Mesh</button><button id="add">添加路由器</button><button id="add-endpoint">添加端点</button><button id="connect" aria-pressed="false">连接节点</button></div>
-<div class="layout"><section class="card"><div class="bar"><h2>拓扑</h2><span class="meta" id="counts"></span></div><div id="stage" aria-label="路由器拓扑画布"><canvas id="wires" aria-hidden="true"></canvas><div id="nodes"></div></div></section>
-<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="edit-mappings">编辑 VC 转换</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个节点查看相连链路。</p></aside></div>
+<div class="layout"><section class="card"><div class="bar"><h2>拓扑</h2><div class="meta topology-meta"><span id="counts"></span><span class="wire-key in">入线</span><span class="wire-key out">出线</span></div></div><div id="stage" aria-label="路由器拓扑画布"><canvas id="wires" aria-hidden="true"></canvas><div id="nodes"></div><div id="wire-info" class="wire-info" hidden></div></div></section>
+<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="edit-mappings">编辑 VC 转换</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看相连链路。</p></aside></div>
 <p id="status" role="status">双击连线配置流控。实线表示 Credit，虚线表示 Valid/Ready。</p>
 </main>
 <dialog id="mappings" aria-labelledby="mapping-title">
@@ -271,6 +272,7 @@ let model = mesh(2,2);
 try { const saved = localStorage.getItem(storageKey); if(saved) model=validate(JSON.parse(saved)); } catch {}
 let selected = model.routers[0]?.id;
 let connecting = false, sourceId;
+let hoveredLink;
 const stage = $("stage"), canvas = $("wires");
 const say = (text) => { $("status").textContent=text; };
 const routerAt = id => model.routers.find(node=>node.id===id);
@@ -285,7 +287,7 @@ function linkGeometry(link,width,height){
   const ax=center(a.x,width),ay=center(a.y,height),bx=center(b.x,width),by=center(b.y,height);
   const dx=bx-ax,dy=by-ay,d=Math.hypot(dx,dy);
   if(d<58)return null;
-  const ux=dx/d,uy=dy/d,offset=8;
+  const ux=dx/d,uy=dy/d,offset=11;
   return {ux,uy,x1:ax+ux*25-uy*offset,y1:ay+uy*25+ux*offset,
     x2:bx-ux*27-uy*offset,y2:by-uy*27+ux*offset};
 }
@@ -293,7 +295,7 @@ function wireAt(event){
   if(event.target.closest(".node")||connecting)return;
   const rect=stage.getBoundingClientRect();
   const x=event.clientX-rect.left,y=event.clientY-rect.top;
-  let closest, distance=8;
+  let closest, distance=10;
   for(const link of model.links){
     const g=linkGeometry(link,rect.width,rect.height);
     if(!g)continue;
@@ -304,7 +306,16 @@ function wireAt(event){
   }
   return closest;
 }
-stage.addEventListener("mousemove",event=>stage.classList.toggle("link-hot",!!wireAt(event)));
+function setHoveredLink(link){
+  if(hoveredLink===link)return;
+  hoveredLink=link;
+  stage.classList.toggle("link-hot",!!link);
+  $("wire-info").hidden=!link;
+  if(link)$("wire-info").textContent=linkLabel(link)+" · "+flowLabel(link)+" · "+channelCount(link);
+  drawWires();
+}
+stage.addEventListener("mousemove",event=>setHoveredLink(wireAt(event)));
+stage.addEventListener("mouseleave",()=>setHoveredLink(undefined));
 stage.addEventListener("dblclick",event=>{const link=wireAt(event);if(link)openLink(link);});
 function drawWires(){
   const {width,height}=stage.getBoundingClientRect();
@@ -312,25 +323,32 @@ function drawWires(){
   canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
   const ctx=canvas.getContext("2d");
   ctx.scale(ratio,ratio);
-  for(const link of model.links){
+  const links=hoveredLink?model.links.filter(link=>link!==hoveredLink).concat(
+    model.links.includes(hoveredLink)?[hoveredLink]:[]):model.links;
+  for(const link of links){
     const {from,to}=link;
     const geometry=linkGeometry(link,width,height);
     if(!geometry)continue;
     const {x1,y1,x2,y2,ux,uy}=geometry;
-    ctx.strokeStyle=from===selected||to===selected?"#287d73":"#7894af";
+    const active=link===hoveredLink;
+    const incoming=to===selected,outgoing=from===selected;
+    ctx.globalAlpha=hoveredLink&&!active ? 0.2 : 1;
+    ctx.strokeStyle=incoming?"#235fc7":outgoing?"#ac4a12":active?"#203b56":"#879ab1";
     ctx.fillStyle=ctx.strokeStyle;
-    ctx.lineWidth=2;
-    ctx.setLineDash(link.flow_control==="ready_valid"?[6,4]:[]);
+    ctx.lineWidth=active?4:incoming||outgoing?2.75:1.7;
+    ctx.setLineDash(link.flow_control==="ready_valid"?[7,5]:[]);
     ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
     ctx.beginPath();ctx.moveTo(x2,y2);
-    ctx.lineTo(x2-ux*9-uy*4,y2-uy*9+ux*4);
-    ctx.lineTo(x2-ux*9+uy*4,y2-uy*9-ux*4);ctx.closePath();ctx.fill();
+    const size=active?14:incoming||outgoing?11:9;
+    const half=size*.49;
+    ctx.lineTo(x2-ux*size-uy*half,y2-uy*size+ux*half);
+    ctx.lineTo(x2-ux*size+uy*half,y2-uy*size-ux*half);ctx.closePath();ctx.fill();
   }
 }
 function selectRouter(router){
   if(connecting){
-    if(!sourceId){sourceId=router.id;say("请选择下游节点");}
-    else if(sourceId===router.id){say("请选择另一个节点");}
+    if(!sourceId){sourceId=router.id;say("请选择下游路由器");}
+    else if(sourceId===router.id){say("请选择另一台路由器");}
     else if(model.links.length>=limits.links){say("已达到链路数量上限");}
     else {
       const from=sourceId;
@@ -354,6 +372,7 @@ function selectRouter(router){
   render();
 }
 function render(){
+  setHoveredLink(undefined);
   const endpoints=model.routers.filter(node=>node.kind==="endpoint").length;
   $("counts").textContent=(model.routers.length-endpoints)+" 台路由器 · "+endpoints+" 个端点 · "+model.links.length+" 条有向链路";
   $("connect").classList.toggle("primary",connecting);
