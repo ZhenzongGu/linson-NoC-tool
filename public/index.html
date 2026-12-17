@@ -323,8 +323,9 @@ function drawWires(){
   canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
   const ctx=canvas.getContext("2d");
   ctx.scale(ratio,ratio);
-  const links=hoveredLink?model.links.filter(link=>link!==hoveredLink).concat(
-    model.links.includes(hoveredLink)?[hoveredLink]:[]):model.links;
+  const related=link=>link.from===selected||link.to===selected;
+  const layer=link=>link===hoveredLink?2:related(link)?1:0;
+  const links=[...model.links].sort((a,b)=>layer(a)-layer(b));
   for(const link of links){
     const {from,to}=link;
     const geometry=linkGeometry(link,width,height);
@@ -332,10 +333,10 @@ function drawWires(){
     const {x1,y1,x2,y2,ux,uy}=geometry;
     const active=link===hoveredLink;
     const incoming=to===selected,outgoing=from===selected;
-    ctx.globalAlpha=hoveredLink&&!active ? 0.2 : 1;
+    ctx.globalAlpha=hoveredLink&&!active ? 0.2 : !hoveredLink&&selected&&!related(link) ? 0.27 : 1;
     ctx.strokeStyle=incoming?"#235fc7":outgoing?"#ac4a12":active?"#203b56":"#879ab1";
     ctx.fillStyle=ctx.strokeStyle;
-    ctx.lineWidth=active?4:incoming||outgoing?2.75:1.7;
+    ctx.lineWidth=active?4.5:related(link)?3.6:1.7;
     ctx.setLineDash(link.flow_control==="ready_valid"?[7,5]:[]);
     ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
     ctx.beginPath();ctx.moveTo(x2,y2);
