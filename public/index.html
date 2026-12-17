@@ -644,7 +644,7 @@ function openMappings(router,dependency=false){
   $("direction-field").hidden=$("direction-heading").hidden=!dependency;
   $("mapping-add").textContent="添加"+ruleName;
   if(dependency)dependencyHelp();
-  else $("rule-help").textContent=mappingHelp;
+  else $("rule-help").textContent=mappingHelp+(router.kind==="endpoint"?"":" 单通道 Valid/Ready 输入默认转发到不回到上一节点的单通道输出。手动配置后，该输入仅使用指定转换。");
   mappingRouter=router;
   inputs=model.links.filter(link=>link.to===router.id);
   outputs=model.links.filter(link=>link.from===router.id);

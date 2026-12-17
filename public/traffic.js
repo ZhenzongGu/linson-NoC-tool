@@ -3,6 +3,36 @@ const portName=(l,v)=>l.id+" / "+(v??"单通道");
 function trafficRows(topology){
   return topology.routers.flatMap(l=>(l.traffic||[]).map(t=>({l,t})));
 }
+function routeIssue(topology,queues,visited,t){
+  // Work backwards from the target to find the closest reachable frontier.
+  const routers=new Set(topology.routers.filter(n=>n.kind!=="endpoint").map(n=>n.id));
+  const dist=new Map([[t.destination,0]]),todo=[t.destination];
+  for(let j=0;j<todo.length;j++){
+    for(const l of topology.links){
+      if(l.to!==todo[j]||!routers.has(l.from)||dist.has(l.from))continue;
+      dist.set(l.from,dist.get(l.to)+1);todo.push(l.from);
+    }
+  }
+  const seen=[...visited.keys()].map(i=>queues[i]);
+  const candidates=seen.filter(q=>routers.has(q.link.to)&&dist.has(q.link.to));
+  candidates.sort((a,b)=>dist.get(a.link.to)-dist.get(b.link.to));
+  const at=candidates[0];
+  if(!at){
+    const last=seen.find(q=>q.link.to===t.destination)||seen.at(-1);
+    if(!last)return "源端点没有匹配的输出通道";
+    return last.link.to===t.destination?last.link.id+" 到达目的端点，但目的 VC 不匹配":
+      "已到达 "+last.link.to+"（"+last.link.id+"），请检查通往 "+t.destination+" 的有向链路及源 VC";
+  }
+  const node=at.link.to;
+  const outs=topology.links.filter(l=>l.from===node&&dist.get(l.to)===dist.get(node)-1);
+  const hint=outs.map(l=>{
+    const vcs=isSingleChannel(l)?[null]:l.vc_ids;
+    const reason=!vcs.length?"缺少 VC":l.to===t.destination&&!vcs.includes(t.destination_vc)?"目的 VC 不匹配":
+      l.to===at.link.from?"需显式配置回转":"检查转换";
+    return l.id+"（至 "+l.to+"，"+reason+"）";
+  });
+  return "请检查 "+node+" 的输入 "+portName(at.link,at.vc)+" 与输出 "+hint.join("、");
+}
 function planTraffic(topology,queues,rules,ids,key){
   const edges=queues.map(()=>[]);
   for(const [a,b,kind] of rules)if(kind===0)edges[a].push(b);
@@ -22,7 +52,7 @@ function planTraffic(topology,queues,rules,ids,key){
       if(q.args[3])continue;
       for(const next of edges[i])if(!prev.has(next)){prev.set(next,i);todo.push(next);}
     }
-    if(end<0)throw Error(source+" 到 "+destination+" 不可达，请检查沿途 VC 转换");
+    if(end<0)throw Error(source+" 到 "+destination+" 不可达。"+routeIssue(topology,queues,prev,t));
     const path=[];
     for(let i=end;i!==-1;i=prev.get(i))path.push(i);
     hops+=path.length;

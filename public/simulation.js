@@ -22,6 +22,18 @@ function buildSimulation(topology, source){
       if(kind!==1)queues[a].route=true;
     }
   }
+  // Explicit mappings override fallback for that input only. Never infer U-turns.
+  const singles=queues.map((q,i)=>q.vc===null?i:-1).filter(i=>i>=0);
+  for(const a of singles){
+    const input=queues[a];
+    if(input.args[3]||input.route)continue;
+    for(const b of singles){
+      const out=queues[b].link;
+      if(out.from!==input.link.to||out.to===input.link.from)continue;
+      rules.push([a,b,0]);
+      input.route=true;
+    }
+  }
   if(rules.length>65536)throw Error("转换和依赖总数超过 65536");
   if(!queues.some(q=>q.args[2]&&!q.response))warnings.push("没有可注入通道，请选择源端点或连接端点");
   const missing=queues.filter(q=>!q.args[3]&&!q.route);
@@ -65,7 +77,7 @@ function simulationCode(core,plan,cycles,period,duration){
     $("sim-data").replaceChildren();$("sim-code").value="";$("packet-panel").hidden=true;
     for(const id of ["sim-period","sim-duration"])$(id).parentElement.hidden=$("sim-source").value===directed;
     $("sim-stats").textContent="尚未运行";
-    report("双击节点配置转换或依赖。无转换的路由器输入会阻塞。");
+    report("单通道 Valid/Ready 默认转发到其他单通道链路。涉及 VC 时请双击路由器配置转换。");
   }
   function refresh(){
     reset();
