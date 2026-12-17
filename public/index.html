@@ -12,14 +12,15 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 .vc-table-wrap{overflow-x:auto}.vc-table{width:100%;border-collapse:collapse;margin-top:.4rem;font-size:.875rem}.vc-table th,.vc-table td{border-bottom:1px solid var(--line);padding:.4rem;text-align:left}.vc-table th{background:#edf2f6}.vc-table :is(input,button){font-size:inherit;padding:.35rem .45rem}.vc-table td:nth-child(2){min-width:5rem}.vc-table td:nth-child(3){width:100%;min-width:8rem}.vc-table td:last-child{white-space:nowrap}
 .link-vcs td:nth-child(1),.link-vcs td:nth-child(2){min-width:5.25rem;width:auto}.link-vcs td:nth-child(3){width:100%;min-width:8rem}.link-hot{cursor:pointer}
 .mapping-records{overflow-x:auto;border:1px solid var(--line);border-radius:8px}.mapping-records table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:.875rem}.mapping-records :is(th,td){padding:.48rem .55rem;text-align:left}.mapping-records th{background:#edf2f6;color:var(--muted);font-weight:600}.mapping-records tbody tr+tr td{border-top:1px solid var(--line)}.mapping-records :is(th,td):nth-child(3){border-left:1px solid var(--line)}.mapping-records td:last-child{text-align:right}.mapping-records button{padding:.23rem .45rem}.vc-tag{display:inline-block;min-width:1.8rem;text-align:center;padding:.12rem .3rem;border-radius:5px;background:#e8eef6;color:#244c73;font-variant-numeric:tabular-nums}.vc-tag.output{background:#e3f3ee;color:#125c53}
+.node.endpoint{border-style:dashed;border-color:#8a5921;background:#fff1dc;color:#674514}.node.endpoint.selected{background:#785321;color:white;border-color:#785321}
 </style>
 </head>
 <body>
 <header><h1>NoC 拓扑编辑器</h1><div class="actions"><button id="open">导入 JSON</button><button id="export" class="primary">导出 JSON</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
 <main>
-<div class="toolbar"><label>列 <input id="cols" type="number" min="1" max="6" value="2"></label><label>行 <input id="rows" type="number" min="1" max="6" value="2"></label><button id="mesh">生成 Mesh</button><button id="add">添加路由器</button><button id="connect" aria-pressed="false">连接路由器</button></div>
+<div class="toolbar"><label>列 <input id="cols" type="number" min="1" max="6" value="2"></label><label>行 <input id="rows" type="number" min="1" max="6" value="2"></label><button id="mesh">生成 Mesh</button><button id="add">添加路由器</button><button id="add-endpoint">添加端点</button><button id="connect" aria-pressed="false">连接节点</button></div>
 <div class="layout"><section class="card"><div class="bar"><h2>拓扑</h2><span class="meta" id="counts"></span></div><div id="stage" aria-label="路由器拓扑画布"><canvas id="wires" aria-hidden="true"></canvas><div id="nodes"></div></div></section>
-<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="edit-mappings">编辑 VC 转换</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看相连链路。</p></aside></div>
+<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="edit-mappings">编辑 VC 转换</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个节点查看相连链路。</p></aside></div>
 <p id="status" role="status">双击连线配置流控。实线表示 Credit，虚线表示 Valid/Ready。</p>
 </main>
 <dialog id="mappings" aria-labelledby="mapping-title">
@@ -57,6 +58,7 @@ const limits = { routers: 64, links: 512 };
 const storageKey = "noc-topology-v1";
 const int = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
 const validId = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(id);
+const nodeKind = node => node.kind==="endpoint"?"端点":"路由器";
 function legacyMappingKey(rule) {
   return JSON.stringify([rule.input,rule.in_vc,rule.to,rule.target_input,rule.out_vc]);
 }
@@ -189,6 +191,8 @@ function validate(model){
   for(const router of model.routers){
     if(!router||!validId(router.id)||routers.has(router.id)||
        ![router.x,router.y].every(n=>Number.isFinite(n)&&n>=.06&&n<=.94))throw Error("路由器编号或位置无效");
+    router.kind??="router";
+    if(!["router","endpoint"].includes(router.kind))throw Error("未知的节点类型");
     routers.add(router.id);
   }
   const links=new Map();
@@ -232,7 +236,7 @@ function mesh(cols, rows) {
   const result = { schema_version:3, routers:[], links:[] };
   const at = (x,y) => result.routers[y*cols+x];
   for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) result.routers.push({
-    id:"R"+(y*cols+x), x:cols===1?.5:.14+.72*x/(cols-1),
+    id:"R"+(y*cols+x), kind:"router", x:cols===1?.5:.14+.72*x/(cols-1),
     y:rows===1?.5:.16+.68*y/(rows-1)
   });
   function pair(a,b) { addLink(result,a,b); addLink(result,b,a); }
@@ -325,8 +329,8 @@ function drawWires(){
 }
 function selectRouter(router){
   if(connecting){
-    if(!sourceId){sourceId=router.id;say("请选择下游路由器");}
-    else if(sourceId===router.id){say("请选择另一台路由器");}
+    if(!sourceId){sourceId=router.id;say("请选择下游节点");}
+    else if(sourceId===router.id){say("请选择另一个节点");}
     else if(model.links.length>=limits.links){say("已达到链路数量上限");}
     else {
       const from=sourceId;
@@ -350,15 +354,18 @@ function selectRouter(router){
   render();
 }
 function render(){
-  $("counts").textContent=model.routers.length+" 台路由器 · "+model.links.length+" 条有向链路";
+  const endpoints=model.routers.filter(node=>node.kind==="endpoint").length;
+  $("counts").textContent=(model.routers.length-endpoints)+" 台路由器 · "+endpoints+" 个端点 · "+model.links.length+" 条有向链路";
   $("connect").classList.toggle("primary",connecting);
   $("connect").setAttribute("aria-pressed",connecting);
-  $("connect").textContent=connecting?"取消连接":"连接路由器";
+  $("connect").textContent=connecting?"取消连接":"连接节点";
   $("nodes").replaceChildren();
   for(const router of model.routers){
     const node=document.createElement("button");
-    node.className="node"+(router.id===selected?" selected":"")+(router.id===sourceId?" source":"");
+    node.className="node"+(router.kind==="endpoint"?" endpoint":"")+(router.id===selected?" selected":"")+(router.id===sourceId?" source":"");
     node.textContent=router.id;node.dataset.router=router.id;positionNode(node,router);
+    node.setAttribute("aria-label",nodeKind(router)+" "+router.id);
+    node.title=nodeKind(router)+" "+router.id;
     node.setAttribute("aria-pressed",router.id===selected);
     let drag=null, moved=false;
     node.onclick=()=>{ if(!moved) selectRouter(router); moved=false; };
@@ -387,7 +394,7 @@ function render(){
 function renderDetails(){
   const router=routerAt(selected);
   $("details").hidden=!router;$("empty").hidden=!!router;$("remove").disabled=!router;
-  $("router-title").textContent=router?"路由器 "+router.id:"路由器";
+  $("router-title").textContent=router?nodeKind(router)+" "+router.id:"节点";
   if(!router) return;
   $("links").replaceChildren();
   for(const link of model.links.filter(link=>link.to===selected||link.from===selected)){
@@ -447,7 +454,7 @@ function openMappings(router){
   mappingRouter=router;
   inputs=model.links.filter(link=>link.to===router.id);
   outputs=model.links.filter(link=>link.from===router.id);
-  $("mapping-title").textContent=router.id+" 的 VC 转换";
+  $("mapping-title").textContent=nodeKind(router)+" "+router.id+" 的 VC 转换";
   for(const [side,links] of [["in",inputs],["out",outputs]]){
     $("mapping-"+side).replaceChildren(...links.map(link=>new Option(linkLabel(link)+" · "+channelCount(link),link.id)));
   }
@@ -565,24 +572,27 @@ $("mesh").onclick=()=>{
   if(model.routers.length&&!confirm("用新的 Mesh 替换当前拓扑？"))return;
   replace(mesh(cols,rows));say("已生成 "+cols+" × "+rows+" Mesh");
 };
-$("add").onclick=()=>{
-  if(model.routers.length>=limits.routers){say("已达到路由器数量上限");return;}
-  let i=0;while(routerAt("R"+i))i++;
-  const id="R"+i;
+function addNode(kind){
+  if(model.routers.length>=limits.routers){say("已达到节点数量上限");return;}
+  const prefix=kind==="endpoint"?"E":"R";
+  let i=0;while(routerAt(prefix+i))i++;
+  const id=prefix+i;
   let slot=0;
   while(slot<64&&model.routers.some(router=>Math.hypot(router.x-(.12+(slot%8)*.106),router.y-(.12+Math.floor(slot/8)*.106))<.06))slot++;
   if(slot===64)slot=model.routers.length;
-  model.routers.push({id,x:.12+(slot%8)*.106,y:.12+Math.floor(slot/8)*.106});
+  model.routers.push({id,kind,x:.12+(slot%8)*.106,y:.12+Math.floor(slot/8)*.106});
   selected=id;persist();render();say("已添加 "+id);
-};
+}
+$("add").onclick=()=>addNode("router");
+$("add-endpoint").onclick=()=>addNode("endpoint");
 $("remove").onclick=()=>{
   if(!selected||!confirm("删除 "+selected+" 及其相连的链路？"))return;
   for(const link of model.links.filter(link=>link.from===selected||link.to===selected))removeLink(link);
   pruneMappings(model);
   replace({schema_version:3,routers:model.routers.filter(router=>router.id!==selected),links:model.links});
-  say("已删除路由器");
+  say("已删除节点");
 };
-$("connect").onclick=()=>{connecting=!connecting;sourceId=undefined;render();say(connecting?"请选择上游路由器":"已退出连接模式");};
+$("connect").onclick=()=>{connecting=!connecting;sourceId=undefined;render();say(connecting?"请选择上游节点":"已退出连接模式");};
 $("open").onclick=()=>$("file").click();
 $("file").onchange=async()=>{
   const file=$("file").files[0]; if(!file)return;
