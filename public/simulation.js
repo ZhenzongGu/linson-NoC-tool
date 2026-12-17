@@ -38,12 +38,14 @@ function buildSimulation(topology, source){
   if(!queues.some(q=>q.args[2]&&!q.response))warnings.push("没有可注入通道，请选择源端点或连接端点");
   const missing=queues.filter(q=>!q.args[3]&&!q.route);
   if(missing.length)warnings.push(missing.length+" 个路由器输入通道没有转换，收到数据后将阻塞");
-  const flows=source===directed?planTraffic(topology,queues,rules,ids,key):[];
+  const compiled=compileRoutes(topology,queues);
+  const flows=source===directed?planTraffic(topology,queues,rules,ids,key,compiled.programs):[];
+  if(compiled.programs.size&&!flows.length)throw Error("自定义程序需要在端点流量中添加数据包并选择按端点流量配置");
   if(flows.length){
     warnings.length=0;
     if(rules.some(r=>r[2]===2))warnings.push("定向包到达目的端点即结束，不自动生成响应包");
   }
-  return {queues,rules,warnings,flows};
+  return {queues,rules,warnings,flows,ops:routeInstructions(compiled,queues,flows),states:compiled.states};
 }
 function simulationCode(core,plan,cycles,period,duration){
   const lines=[core,"","int main() {"];
@@ -56,12 +58,14 @@ function simulationCode(core,plan,cycles,period,duration){
     lines.push("    // "+f.source+" => "+f.destination,"    flow("+f.args.join(", ")+");");
     for(const i of f.path)lines.push("    hop("+i+");");
   }
+  for(const op of plan.ops)lines.push("    instruction("+op.join(", ")+");");
   lines.push("    for(int t=0;t<"+cycles+";t++) step("+period+", "+duration+");",
     '    std::printf("cycles=%d injected=%d delivered=%d idle=%d\\n",tick,injected,delivered,idle);',
     '    std::puts("link,vc,used,free,transfers,released,blocked_cycles");');
   plan.queues.forEach((q,i)=>lines.push('    std::printf("'+q.link.id+','+(q.vc??"single")+',%d,%d,%d,%d,%d\\n",'+[0,1,2,3,4].map(k=>"statValue("+i+","+k+")").join(", ")+');'));
   if(plan.flows.length)lines.push('    std::puts("flow,target_packets,injected_packets,delivered_packets");',
     '    for(int i=0;i<nf;i++) std::printf("%d,%d,%d,%d\\n",i,flows[i].target,flowValue(i,0),flowValue(i,1));');
+  plan.states.forEach((s,i)=>lines.push('    std::printf("'+s+'=%d\\n",stateValue('+i+'));'));
   return lines.concat("}","").join("\n");
 }
 (()=>{
@@ -73,6 +77,7 @@ function simulationCode(core,plan,cycles,period,duration){
     $("sim-run").textContent="运行";
   }
   function reset(){
+    $("route-state").textContent="";
     pause();revision++;sim=null;blockedLinks.clear();drawWires();
     $("sim-data").replaceChildren();$("sim-code").value="";$("packet-panel").hidden=true;
     for(const id of ["sim-period","sim-duration"])$(id).parentElement.hidden=$("sim-source").value===directed;
@@ -121,6 +126,7 @@ function simulationCode(core,plan,cycles,period,duration){
     return response;
   }
   function show(){
+    $("route-state").textContent=plan.states.map((s,i)=>s+" = "+sim.stateValue(i)).join("  ·  ");
     const v=sim.statValue,t=v(-1,0),sent=v(-1,1),done=v(-1,2),idle=v(-1,3);
     $("sim-stats").textContent="周期 "+t+" / "+settings[0]+"　注入 "+sent+"　送达 "+done+"　在途 "+(sent-done)+"　连续无进展 "+idle;
     const rows=document.createDocumentFragment();blockedLinks.clear();
@@ -156,6 +162,7 @@ function simulationCode(core,plan,cycles,period,duration){
         sim=instance.exports;
         for(const q of plan.queues)if(sim.channel(...q.args)<0)throw Error("通道参数无效");
         for(const r of plan.rules)if(sim.relation(...r)<0)throw Error("依赖参数无效");
+        for(const op of plan.ops)if(sim.instruction(...op)<0)throw Error("路由指令超限");
         for(const f of plan.flows){
           if(sim.flow(...f.args)<0)throw Error("流量配置超限");
           for(const i of f.path)if(sim.hop(i)<0)throw Error("路径配置超限");

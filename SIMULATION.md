@@ -1,5 +1,21 @@
 # 周期仿真与 C++ 导出
 
+## 可编程路由
+
+单击路由器，打开「路由程序」。自定义程序替代本路由器的转换表，其他路由器继续自动选路。使用「按端点流量配置」运行，在源端点为每条流设置 Flag（0–255，默认 0）。相同源和目的 VC 可以配置多条不同 Flag 的流。下例让 Flag 1 交替使用两个单通道输出，其他包固定走 L1。请按实际输出编号修改。
+
+```text
+state turn = 0;
+if (pkt.flag == 1 && state.turn == 0) return Route("L1", single);
+if (pkt.flag == 1) return Route("L2", single);
+return Route("L1", single);
+on_grant if (pkt.flag == 1) state.turn ^= 1;
+```
+
+这是逐行解析的受限语言。支持 // 注释、整数常量、==、!=、<、<=、>、>=、按位 & 非零测试和 &&。可读取 pkt.src、pkt.dst（与双引号中的节点名比较）、pkt.flag、pkt.id（每条流从 1 编号）、pkt.length、input.link、input.vc、cycle、state.变量、credit("L1", 0)、ready("L1", 0)。single 代表无编号通道。每节点最多 8 个独立状态，on_grant 可用 =、+=、^= 更新整数，重置仿真恢复初值。不支持循环或任意 C++。
+
+首条匹配的 return 决定当前尝试的输出，无匹配则等待。阻塞时下周期重新求值，包头成功后执行 on_grant 并锁定输出 VC 到包尾。启用程序后全网按包保留 VC。同周期多个输入按仲裁顺序更新状态。预检查只验证候选路径，无法证明分支一定送达。程序选择错误的端点或 VC 会阻塞，环路可能持续转发。可在仿真区查看状态并在导出程序中复现。
+
 路由器的单通道 Valid/Ready 输入未手动配置时，自动连接到所有不返回上一节点的单通道 Valid/Ready 输出。手动添加任意一条该输入的转换后，只使用手动规则。删除最后一条后恢复自动转发。带编号 VC 的输入或输出仍需显式转换。端点不自动中转。自动规则在仿真或生成 C++ 时计算，不写入 JSON。
 
 ## 端点定向发包
@@ -36,6 +52,7 @@ g++ -std=c++17 -O2 topology.cpp -o noc-sim
 网页通过 HTTP 加载同源文件。public/simulation.js 将相同的通道和规则列表传给 WebAssembly 和 C++ 生成器。修改 public/simulator.cpp 后在仓库根目录用 Zig 0.13.0 重建并提交 wasm 文件。
 
 ```sh
-zig c++ -target wasm32-freestanding -std=c++17 -O2 -nostdlib -fno-exceptions -fno-rtti -Wl,--no-entry -Wl,--export=channel -Wl,--export=relation -Wl,--export=step -Wl,--export=statValue -Wl,--export=flow -Wl,--export=hop -Wl,--export=flowValue public/simulator.cpp -o public/simulator.wasm
+zig c++ -target wasm32-freestanding -std=c++17 -O2 -nostdlib -fno-exceptions -fno-rtti -Wl,--no-entry -Wl,--export=channel -Wl,--export=relation -Wl,--export=step -Wl,--export=statValue -Wl,--export=flow -Wl,--export=hop -Wl,--export=flowValue -Wl,--export=instruction -Wl,--export=stateValue public/simulator.cpp -o public/simulator.wasm
 node tests/test-sim.cjs
+node tests/test-routing.cjs
 ```

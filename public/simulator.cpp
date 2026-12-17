@@ -1,4 +1,4 @@
-// Single-flit synchronous NoC model. One instance per run.
+// Synchronous NoC model. One instance per run.
 #ifndef __wasm__
 #include <cstdio>
 #endif
@@ -21,6 +21,46 @@ Rule rules[Rules];
 int count, nr, tick, injected, delivered, idle;
 bool busy[Links], full[Links];
 bool available(int i) { return q[i].used < q[i].capacity && !full[q[i].link]; }
+// Bounded instruction tables. No user text is evaluated by the host.
+constexpr int MaxOps=16384;
+struct Op {int node,kind,a,b,c,d;};
+Op ops[MaxOps];
+int beginOp[65],endOp[65],pc, nodeOf[Channels], vcOf[Channels], reg[512];
+int flag[MaxFlows],src[MaxFlows],dst[MaxFlows],nextIndex[Channels],nNext;
+struct Next {int flow,out,prev;};
+Next routes[MaxHops+1];
+int reserved[Channels],locked[Channels],serial[MaxSlots],inSerial[Channels];
+bool programmed;
+int readArg(int type,int arg,int i,int f,int id){
+    switch(type){
+      case 1:return flag[f];case 2:return src[f];case 3:return dst[f];
+      case 4:return id;case 5:return flows[f].length;case 6:return q[i].link;
+      case 7:return vcOf[i];case 8:return tick;case 9:return reg[arg];
+      case 10:return q[arg].capacity-q[arg].used;case 11:return available(arg);
+      default:return arg;
+    }
+}
+int decide(int i,int f,int id,bool update){
+    int n=nodeOf[i];bool match=true;
+    for(int j=beginOp[n];j<endOp[n];j++){
+        auto &o=ops[j];
+        if(o.kind>=10){
+            int x=readArg(o.a,o.b,i,f,id),y=readArg(o.c,o.d,i,f,id);
+            match=match && (o.kind==10?x==y:o.kind==11?x!=y:o.kind==12?x<y:
+                o.kind==13?x<=y:o.kind==14?x>y:o.kind==15?x>=y:(x&y)!=0);
+            continue;
+        }
+        if(match && !update && o.kind==1)return o.a;
+        if(match && update && o.kind>=2){
+            int &v=reg[o.a];
+            v=o.kind==2?o.b:o.kind==3?v^o.b:int((unsigned(v)+unsigned(o.b))&0x7fffffff);
+        }
+        match=true;
+    }
+    if(!update && !n)
+        for(int j=nextIndex[i];j;j=routes[j].prev)if(routes[j].flow==f)return routes[j].out;
+    return -1;
+}
 bool grant(int i) {
     if (!available(i) || busy[q[i].link]) return false;
     busy[q[i].link]=q[i].pushed=true;
@@ -28,6 +68,23 @@ bool grant(int i) {
 }
 }
 extern "C" {
+int stateValue(int i){return i>=0&&i<512?reg[i]:-1;}
+int instruction(int n,int kind,int a,int b,int c,int d){
+    programmed=true;
+    if(n<0||n>64)return -1;
+    if(kind==-1){nodeOf[a]=n;vcOf[a]=b;}
+    else if(kind==-2){flag[a]=b;src[a]=c;dst[a]=d;}
+    else if(kind==-3){
+        if(nNext>=MaxHops)return -1;
+        routes[++nNext]={a,c,nextIndex[b]};nextIndex[b]=nNext;
+    }else if(kind==0)reg[a]=b;
+    else{
+        if(pc>=MaxOps)return -1;
+        if(!endOp[n])beginOp[n]=pc;
+        ops[pc++]={n,kind,a,b,c,d};endOp[n]=pc;
+    }
+    return 0;
+}
 int flow(int mode,int interval,int burst,int target,int length){
     if(nf>=MaxFlows || mode<0 || mode>2 || interval<1 || burst<1 || target<1 || length<1 || storage>MaxSlots)return -1;
     flows[nf]={hops,hops,mode,interval,burst,target,0,0,length,0,12345u+unsigned(nf)};
@@ -63,6 +120,10 @@ void step(int period,int limit) {
         a.taken=a.pushed=a.gated=false;
     }
     // Evaluate against start-of-cycle space. Returned credits become usable next tick.
+    for(int j=0;j<nr;j++){
+        auto r=rules[j];
+        if(r.kind==1 && !available(r.out)) q[r.in].gated=true;
+    }
     if(nf){
         for(int j=0;j<count;j++){
             int i=(tick+j)%count;
@@ -70,7 +131,20 @@ void step(int period,int limit) {
             if(!a.used || a.gated)continue;
             int pos=front(i);
             auto &f=flows[owner[pos]];
-            if(pos+1==f.end){a.taken=true;f.done++;delivered++;}
+            if(programmed){
+                int k=owner[pos],s=serial[base[i]+head[i]],id=s/f.length+1;
+                bool first=s%f.length==0,last=s%f.length==f.length-1;
+                if(a.sink){
+                    if(i==route[f.end-1]||decide(i,k,id,false)==-2){a.taken=true;f.done++;delivered++;}
+                    continue;
+                }
+                int out=first?decide(i,k,id,false):locked[i]-1;
+                if(out<0 || reserved[out]!=(first?0:i+1) || !grant(out))continue;
+                a.taken=true;pending[out]=pos;inSerial[out]=s;
+                if(first)decide(i,k,id,true);
+                locked[i]=last?0:out+1;reserved[out]=last?0:i+1;
+            }
+            else if(pos+1==f.end){a.taken=true;f.done++;delivered++;}
             else if(grant(route[pos+1])){a.taken=true;pending[route[pos+1]]=pos+1;}
         }
         int nextPriority=priority;
@@ -82,7 +156,8 @@ void step(int period,int limit) {
             bool starting=f.sent%f.length==0;
             bool due=!starting || (f.mode==1 ? int((f.seed>>8)%100)<f.interval : tick>=f.next);
             int i=route[f.start];
-            if(due && grant(i)){
+            if(due && (!programmed || reserved[i]==(starting?0:-k-1)) && grant(i)){
+                if(programmed){inSerial[i]=f.sent;reserved[i]=(f.sent+1)%f.length?-k-1:0;}
                 if(starting && f.mode==0)f.next=tick+f.interval;
                 pending[i]=f.start;f.sent++;injected++;
                 if(f.mode==2 && f.sent%f.length==0 && (f.sent/f.length)%f.burst==0)
@@ -91,10 +166,6 @@ void step(int period,int limit) {
             }
         }
     } else {
-    for(int j=0;j<nr;j++){
-        auto r=rules[j];
-        if(r.kind==1 && !available(r.out)) q[r.in].gated=true;
-    }
     for(int j=0;j<nr;j++){
         auto r=rules[(tick+j)%nr];
         auto &a=q[r.in];
@@ -116,7 +187,10 @@ void step(int period,int limit) {
         if(a.stalled) a.blocked++;
         if(a.pushed || a.taken) idle=0;
         full[a.link]=false;
-        if(nf && a.pushed)slots[base[i]+(head[i]+a.used)%a.capacity]=pending[i];
+        if(nf && a.pushed){
+            int slot=base[i]+(head[i]+a.used)%a.capacity;
+            slots[slot]=pending[i];if(programmed)serial[slot]=inSerial[i];
+        }
         if(nf && a.taken)head[i]=(head[i]+1)%a.capacity;
         a.used+=int(a.pushed)-int(a.taken);
         a.sent+=a.pushed;

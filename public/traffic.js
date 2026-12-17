@@ -33,9 +33,18 @@ function routeIssue(topology,queues,visited,t){
   });
   return "请检查 "+node+" 的输入 "+portName(at.link,at.vc)+" 与输出 "+hint.join("、");
 }
-function planTraffic(topology,queues,rules,ids,key){
+function planTraffic(topology,queues,rules,ids,key,programs){
   const edges=queues.map(()=>[]);
   for(const [a,b,kind] of rules)if(kind===0)edges[a].push(b);
+  const reverse=queues.map(()=>[]);
+  let total=0,nextCount=0;
+  if(programs.size)queues.forEach((q,i)=>{
+    const p=programs.get(q.link.to);
+    if(p)edges[i]=[...p.outputs];
+    total+=edges[i].length;
+    if(total>262144)throw Error("程序候选路径过多");
+    for(const j of edges[i])reverse[j].push(i);
+  });
   const flows=[];
   let hops=0;
   for(const {l,t} of trafficRows(topology)){
@@ -57,7 +66,20 @@ function planTraffic(topology,queues,rules,ids,key){
     for(let i=end;i!==-1;i=prev.get(i))path.push(i);
     hops+=path.length;
     if(hops>262144)throw Error("路径总长度超过 262144");
-    flows.push({source,destination,path:path.reverse(),args:[["periodic","random","burst"].indexOf(t.pattern),t.pace,t.burst,t.packets,t.length]});
+    const next=[];
+    if(programs.size){
+      const seen=new Set(),work=[];
+      queues.forEach((q,i)=>{
+        if(q.link.to===t.destination&&q.vc===t.destination_vc){work.push(i);seen.add(i);next.push([i,-2]);}
+      });
+      for(let j=0;j<work.length;j++)for(const i of reverse[work[j]])if(!seen.has(i)){
+        seen.add(i);work.push(i);
+        if(!programs.has(queues[i].link.to))next.push([i,work[j]]);
+      }
+      nextCount+=next.length;
+      if(nextCount>262144)throw Error("默认下一跳表过大");
+    }
+    flows.push({source:source+" · Flag "+(t.flag??0),destination,flag:t.flag??0,src:l.id,dst:t.destination,next,path:path.reverse(),args:[["periodic","random","burst"].indexOf(t.pattern),t.pace,t.burst,t.packets,t.length]});
   }
   if(queues.reduce((n,q)=>n+q.cap,0)>1048576)throw Error("定向仿真缓冲总深度上限为 1048576");
   return flows;
@@ -86,7 +108,7 @@ function planTraffic(topology,queues,rules,ids,key){
       if(l!==port("src"))continue;
       const row=list.insertRow();
       const type=t.pattern==="random"?"随机 "+t.pace+"%":t.pattern==="burst"?"突发 "+t.burst+" 包，空闲 "+t.pace+" 周期":"周期 "+t.pace;
-      for(const value of [portName(l,t.source_vc),portName(routerAt(t.destination),t.destination_vc),type,t.packets,t.length])row.insertCell().textContent=value;
+      for(const value of [portName(l,t.source_vc),portName(routerAt(t.destination),t.destination_vc),t.flag??0,type,t.packets,t.length])row.insertCell().textContent=value;
       const ops=row.insertCell();
       for(const op of ["载入","删除"]){
         const b=document.createElement("button");b.textContent=op;ops.append(b);
@@ -95,9 +117,9 @@ function planTraffic(topology,queues,rules,ids,key){
           for(const [side,id,vc] of [["src",l.id,t.source_vc],["dst",t.destination,t.destination_vc]]){
             $(side+"-port").value=id;channels(side);$(side+"-vc").value=vc??"single";
           }
-          $("pattern").value=t.pattern;$("pattern").onchange();
+          $("flag").value=t.flag??0;$("pattern").value=t.pattern;$("pattern").onchange();
           $("pace").value=t.pace;$("burst-size").value=t.burst;$("packets").value=t.packets;$("packet-size").value=t.length;
-          msg("相同源和目的 VC 会更新原记录，更换端点或 VC 可新增。");
+          msg("更换端点、VC 或 Flag 可新增流量，否则更新原记录。");
         };
       }
     }
@@ -114,7 +136,7 @@ function planTraffic(topology,queues,rules,ids,key){
       }
       channels(side);
     }
-    msg(!port("dst")?"请先连接到接收端点。":"同一对源和目的 VC 再次添加会更新配置。");
+    msg(!port("dst")?"请先连接到接收端点。":"源、目的端点及 VC 和 Flag 全部相同时会更新原记录。");
     draw();$("traffic").showModal();
   }
   $("traffic-open").onclick=()=>openTraffic(routerAt(selected)?.kind==="endpoint"?selected:null);
@@ -124,10 +146,11 @@ function planTraffic(topology,queues,rules,ids,key){
     if(!l||!dst||!$("src-vc").value||!$("dst-vc").value)return msg("请先配置并选择源和目的通道。");
     const t={source_vc:selectedChannel($("src-vc")),destination:dst.id,destination_vc:selectedChannel($("dst-vc")),
       pattern:$("pattern").value,pace:$("pace").valueAsNumber,burst:$("pattern").value==="burst"?$("burst-size").valueAsNumber:1,
-      packets:$("packets").valueAsNumber,length:$("packet-size").valueAsNumber};
+      flag:$("flag").valueAsNumber,packets:$("packets").valueAsNumber,length:$("packet-size").valueAsNumber};
+    if(!int(t.flag,0,255))return msg("Flag 须为 0–255 的整数");
     if(!validEndpointFlow(l,t,model))return msg("请输入正整数，随机概率最高 100%，包长最高 4096，其余最高 1000000。");
     const rows=l.traffic??=[];
-    const old=rows.find(r=>r.source_vc===t.source_vc&&r.destination===t.destination&&r.destination_vc===t.destination_vc);
+    const old=rows.find(r=>(r.flag??0)===t.flag&&r.source_vc===t.source_vc&&r.destination===t.destination&&r.destination_vc===t.destination_vc);
     if(old)Object.assign(old,t);else rows.push(t);
     persist();draw();msg(old?"已更新流量":"已添加流量");
   };
