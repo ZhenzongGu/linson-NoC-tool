@@ -2,6 +2,7 @@
 set -eu
 root=$(cd "$(dirname "$0")" && pwd)
 bin=${NOC_BIN:-"$root/bin/linux-x86_64/noc-tool"}
+if [[ -z ${NOC_BIND:-} && -s "$root/.run/bind" ]]; then read -r NOC_BIND < "$root/.run/bind"; fi
 bind=${NOC_BIND:-0.0.0.0}
 port=${NOC_PORT:-8765}
 threads=${NOC_THREADS:-4}

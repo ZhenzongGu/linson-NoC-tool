@@ -19,7 +19,7 @@ Linux x86-64 可以直接使用仓库中的静态二进制。每人独立编辑�
 | --max-sessions | NOC_MAX_SESSIONS | 64 |
 | --timeout | NOC_TIMEOUT | 1200 秒 |
 
-命令行覆盖环境变量。NOC_RUN_DIR 可指定运行目录。NOC_BIN 可指定其他可执行文件。原 fnOS 上的 systemd 服务独立管理，已占用 8765 时可用 `./start.sh --port 8766` 另开实例。
+命令行覆盖环境变量。NOC_RUN_DIR 可指定运行目录。NOC_BIN 可指定其他可执行文件。可把本机默认监听地址写入 .run/bind，命令行和环境变量优先。已占用 8765 时可用 `./start.sh --port 8766` 另开实例。
 
 - bin/linux-x86_64/noc-tool 为当前多人版。native/ 包含 C++ 源码、内嵌网页、构建和测试，详见 [开发说明](native/README.md)。在仓库根目录执行 `(cd native && bash embed.sh)`，再执行 `NOC_BIN="$PWD/native/noc-tool" ./start.sh --port 8766` 测试新构建。
 - public/ 保留历史 WebAssembly 版本，包含可下载的内核源码。部署 C++ 版时只启动二进制，无须另行发布静态目录。
