@@ -112,10 +112,14 @@ int relation(int i,int o,int kind) {
     if(kind==2) q[o].response=true;
     return 0;
 }
+// A physical input has one read port shared by all its VCs.
+// The write port is independent, so enqueue and dequeue may overlap.
+bool readBusy[Links];
+void consume(Queue& a){readBusy[a.link]=true;a.taken=true;}
 void step(int period,int limit) {
     for(int i=0;i<count;i++){
         auto &a=q[i];
-        busy[a.link]=false;
+        readBusy[a.link]=busy[a.link]=false;
         a.taken=a.pushed=a.gated=false;
     }
     // Evaluate against start-of-cycle space. Returned credits become usable next tick.
@@ -127,24 +131,24 @@ void step(int period,int limit) {
         for(int j=0;j<count;j++){
             int i=(tick+j)%count;
             auto &a=q[i];
-            if(!a.used || a.gated)continue;
+            if(!a.used || a.gated || readBusy[a.link])continue;
             int pos=front(i);
             auto &f=flows[owner[pos]];
             if(programmed){
                 int k=owner[pos],s=serial[base[i]+head[i]],id=s/f.length+1;
                 bool first=s%f.length==0,last=s%f.length==f.length-1;
                 if(a.sink){
-                    if(i==route[f.end-1]||decide(i,k,id,false)==-2){a.taken=true;f.done++;delivered++;}
+                    if(i==route[f.end-1]||decide(i,k,id,false)==-2){consume(a);f.done++;delivered++;}
                     continue;
                 }
                 int out=first?decide(i,k,id,false):locked[i]-1;
                 if(out<0 || reserved[out]!=(first?0:i+1) || !grant(out))continue;
-                a.taken=true;pending[out]=pos;inSerial[out]=s;
+                consume(a);pending[out]=pos;inSerial[out]=s;
                 if(first)decide(i,k,id,true);
                 locked[i]=last?0:out+1;reserved[out]=last?0:i+1;
             }
-            else if(pos+1==f.end){a.taken=true;f.done++;delivered++;}
-            else if(grant(route[pos+1])){a.taken=true;pending[route[pos+1]]=pos+1;}
+            else if(pos+1==f.end){consume(a);f.done++;delivered++;}
+            else if(grant(route[pos+1])){consume(a);pending[route[pos+1]]=pos+1;}
         }
         int nextPriority=priority;
         for(int j=0;j<nf;j++){
@@ -168,12 +172,12 @@ void step(int period,int limit) {
     for(int j=0;j<nr;j++){
         auto r=rules[(tick+j)%nr];
         auto &a=q[r.in];
-        if(r.kind!=1 && a.used && !a.taken && !a.gated && grant(r.out)) a.taken=true;
+        if(r.kind!=1 && a.used && !readBusy[a.link] && !a.gated && grant(r.out)) consume(a);
     }
     for(int j=0;j<count;j++){
         int i=((period>0?tick/period:tick)+j)%count;
         auto &a=q[i];
-        if(a.used && a.sink && !a.routed && !a.gated) { a.taken=true; delivered++; }
+        if(a.used && a.sink && !a.routed && !a.gated && !readBusy[a.link]) { consume(a); delivered++; }
         if(period>0 && tick%period==0 && a.source && !a.response &&
            (!limit || tick<limit) && grant(i)) injected++;
     }
