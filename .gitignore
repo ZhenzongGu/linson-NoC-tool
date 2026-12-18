@@ -3,3 +3,9 @@
 *.log
 .DS_Store
 Thumbs.db
+
+.run/
+native/assets.hpp
+native/simulation.js
+native/noc-tool
+__pycache__/

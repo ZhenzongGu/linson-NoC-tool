@@ -1,0 +1,840 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NoC 拓扑编辑器</title>
+<style>
+:root{font:16px "Inter","Microsoft YaHei UI",system-ui,sans-serif;color:#16283c;background:#edf2f6;--ink:#16283c;--muted:#4f657c;--line:#c9d5e2;--paper:#fff;--accent:#125c53}
+*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit}button,select,input{border:1px solid var(--line);border-radius:8px;background:white;color:var(--ink);padding:.5rem .65rem}button{cursor:pointer}button:hover{background:#eef6f5}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #37a396;outline-offset:2px}button[disabled]{opacity:.48;cursor:default}.primary{background:var(--accent);color:white;border-color:var(--accent)}.primary:hover{background:#08483f}header{background:#10283b;color:white;padding:1rem clamp(1rem,4vw,3rem);display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}h1,h2,p{margin:0}h1{font-size:1.35rem}h2{font-size:1rem}.actions,.toolbar{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}main{max-width:1440px;margin:auto;padding:1rem clamp(.75rem,3vw,2.5rem)}.toolbar{padding:.75rem;background:var(--paper);border:1px solid var(--line);border-radius:12px;margin-bottom:.85rem}.toolbar input{width:4.2rem}.layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:.85rem}.card{background:var(--paper);border:1px solid var(--line);border-radius:12px;overflow:hidden}.bar{padding:.8rem 1rem;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:.5rem;align-items:center}.meta,#status,.hint{color:var(--muted);font-size:.875rem}#stage{position:relative;height:clamp(360px,65vh,700px);overflow:hidden;background-color:#f8fbfe;background-image:radial-gradient(#b8c9da 1px,transparent 1px);background-size:18px 18px}canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.node{position:absolute;transform:translate(-50%,-50%);min-width:48px;padding:.45rem;background:#edf6ff;border:2px solid #416a93;font-weight:700;touch-action:none;user-select:none}.node.selected{background:#125c53;color:white;border-color:#125c53}.node.source{outline:3px solid #cc841c;outline-offset:3px}.side{padding:1rem;display:grid;align-content:start;gap:1rem}.field{display:grid;gap:.35rem}.cols{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}.cols input{width:100%}.links{display:grid;gap:.35rem}.link{display:flex;align-items:center;justify-content:space-between;gap:.25rem;font-size:.875rem}.link button{padding:.2rem .45rem}.danger{color:#922d2d}.hint{line-height:1.55}#status{margin-top:.7rem;min-height:1.5rem} [hidden]{display:none!important}@media(max-width:800px){.layout{grid-template-columns:1fr}}
+body{min-height:100dvh;display:flex;flex-direction:column}main{width:100%;max-width:none;flex:1;display:grid;grid-template-rows:auto minmax(360px,1fr) auto}.layout{min-height:360px}.layout>section{display:flex;flex-direction:column;min-width:0}#stage{height:auto;min-height:340px;flex:1}.layout>aside{align-self:start}
+dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);border:1px solid var(--line);border-radius:14px;padding:0;color:var(--ink);box-shadow:0 16px 55px #10283b44}dialog::backdrop{background:#10283b88}dialog .side{gap:.7rem}.mapping-list{list-style:none;margin:0;padding:0;display:grid;gap:.35rem}.mapping-list li{padding:.4rem .55rem;border:1px solid var(--line);border-radius:8px}.mapping-list span{overflow-wrap:anywhere}.mapping-form select,.mapping-form input{width:100%;min-width:0}
+@media(max-width:800px){main{display:block}.layout{min-height:0}#stage{min-height:clamp(300px,58dvh,560px)}}
+.vc-table-wrap{overflow-x:auto}.vc-table{width:100%;border-collapse:collapse;margin-top:.4rem;font-size:.875rem}.vc-table th,.vc-table td{border-bottom:1px solid var(--line);padding:.4rem;text-align:left}.vc-table th{background:#edf2f6}.vc-table :is(input,button){font-size:inherit;padding:.35rem .45rem}.vc-table td:nth-child(2){min-width:5rem}.vc-table td:nth-child(3){width:100%;min-width:8rem}.vc-table td:last-child{white-space:nowrap}
+.link-vcs td:nth-child(1),.link-vcs td:nth-child(2){min-width:5.25rem;width:auto}.link-vcs td:nth-child(3){width:100%;min-width:8rem}.link-hot{cursor:pointer}
+.mapping-records{overflow-x:auto;border:1px solid var(--line);border-radius:8px}.mapping-records table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:.875rem}.mapping-records :is(th,td){padding:.48rem .55rem;text-align:left}.mapping-records th{background:#edf2f6;color:var(--muted);font-weight:600}.mapping-records tbody tr+tr td{border-top:1px solid var(--line)}.mapping-records :is(th,td):nth-child(3){border-left:1px solid var(--line)}.mapping-records td:last-child{text-align:right}.mapping-records button{padding:.23rem .45rem}.vc-tag{display:inline-block;min-width:1.8rem;text-align:center;padding:.12rem .3rem;border-radius:5px;background:#e8eef6;color:#244c73;font-variant-numeric:tabular-nums}.vc-tag.output{background:#e3f3ee;color:#125c53}
+.node.endpoint{border-style:dashed;border-color:#8a5921;background:#fff1dc;color:#674514}.node.endpoint.selected{background:#785321;color:white;border-color:#785321}
+.topology-meta{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:.35rem .85rem}.wire-key{display:inline-flex;align-items:center;gap:.34rem;white-space:nowrap}.wire-key::before{content:"";width:1.1rem;border-top:3px solid var(--wire-color)}.wire-key.in{--wire-color:#235fc7}.wire-key.out{--wire-color:#ac4a12}.wire-info{position:absolute;right:.65rem;top:.65rem;max-width:calc(100% - 1.3rem);background:white;border:1px solid var(--line);border-radius:8px;padding:.35rem .55rem;color:var(--ink);font-size:.875rem;pointer-events:none}
+.node{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.resize-grip{position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 45%,currentColor 46% 54%,transparent 55% 66%,currentColor 67% 75%,transparent 76%)}
+.node:not(.selected) .resize-grip{display:none}
+#sim-panel{margin-top:1rem;padding:1rem;display:grid;gap:.8rem}
+#sim-panel .toolbar{margin:0;align-items:end;border:0;padding:0}
+#sim-panel input{width:7rem}#sim-source{max-width:220px}
+#sim-panel .mapping-records{max-height:300px;overflow:auto}
+#sim-panel th{position:sticky;top:0}
+#sim-data .stalled td{background:#fff1ed;color:#a92e1f}
+
+
+#traffic{width:min(880px,96vw)}#traffic .cols{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+#traffic select,#traffic input{width:100%;min-width:0}#traffic .field{min-width:0}
+#traffic .actions label{flex:1 1 120px}
+#program{width:min(780px,96vw)}#program-text{width:100%;padding:1rem;background:#10283b;color:#e2f7fe;line-height:1.6;white-space:pre;resize:vertical;border-radius:8px}
+#route-state{color:#125c53;font-family:monospace}#route-state:empty{display:none}
+#program-error{color:#a92e1f}
+</style>
+</head>
+<body>
+<header><h1>NoC 拓扑编辑器</h1><div class="actions"><button id="open">导入 JSON</button><button id="export" class="primary">导出 JSON</button><input id="file" type="file" accept=".json,application/json" hidden></div></header>
+<main>
+<div class="toolbar"><label>列 <input id="cols" type="number" min="1" max="6" value="2"></label><label>行 <input id="rows" type="number" min="1" max="6" value="2"></label><button id="mesh">生成 Mesh</button><button id="add">添加路由器</button><button id="add-endpoint">添加端点</button><button id="connect" aria-pressed="false">连接节点</button></div>
+<div class="layout"><section class="card"><div class="bar"><h2>拓扑</h2><div class="meta topology-meta"><span id="counts"></span><span class="wire-key in">入线</span><span class="wire-key out">出线</span></div></div><div id="stage" aria-label="路由器拓扑画布"><canvas id="wires" aria-hidden="true"></canvas><div id="nodes"></div><div id="wire-info" class="wire-info" hidden></div></div></section>
+<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="program-open" hidden>路由程序</button><button id="endpoint-flow" hidden>配置输入流量</button><button id="edit-mappings">编辑 VC 转换</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看相连链路。</p></aside></div>
+<p id="status" role="status">双击连线配置流控。实线表示 Credit，虚线表示 Valid/Ready。</p>
+<section class="card" id="sim-panel">
+<div class="actions"><h2>周期仿真 · C++</h2><span class="hint">每条链路每周期最多传输 1 个 Flit</span><button id="sim-example">载入示例</button></div>
+<div class="toolbar">
+<button id="traffic-open">端点流量</button><label class="field">注入来源<select id="sim-source"></select></label>
+<label class="field">仿真周期<input type="number" id="sim-cycles" value="1000" min="1" max="1000000"></label>
+<label class="field">注入间隔<input type="number" id="sim-period" value="2" min="1" max="1000000"></label>
+<label class="field">注入周期数（0 为持续）<input type="number" id="sim-duration" value="0" min="0" max="1000000"></label>
+<button id="sim-run" class="primary">运行</button><button id="sim-step">单步</button><button id="sim-reset">重置</button>
+</div>
+<strong id="sim-stats"></strong><output id="route-state"></output><p id="sim-status" role="status" class="hint"></p>
+<div id="packet-panel" class="mapping-records" hidden><table><thead><tr><th>源端点 / VC</th><th>目的端点 / VC</th><th>目标包数</th><th>已注入包</th><th>已送达包</th></tr></thead><tbody id="packet-data"></tbody></table></div>
+<div class="mapping-records"><table><thead><tr><th>物理链路</th><th>VC</th><th>占用 / 深度</th><th>Credit 或 Ready</th><th>传输量</th><th>阻塞周期</th></tr></thead><tbody id="sim-data"></tbody></table></div>
+</section>
+<dialog id="traffic"><div class="bar"><h2>端点流量</h2><form method="dialog"><button>关闭</button></form></div>
+<div class="side">
+<p class="hint">每行配置一条流。同一源端点可添加多个目的端点或 VC。VC 汇总自端点相连的链路，仿真自动选择可达的最短路径。</p>
+<div class="cols"><label class="field">源端点<select id="src-port"></select></label><label class="field">源 VC<select id="src-vc"></select></label></div>
+<div class="cols"><label class="field">目的端点<select id="dst-port"></select></label><label class="field">目的 VC<select id="dst-vc"></select></label></div>
+<div class="actions">
+<label class="field">注入方式<select id="pattern"><option value="periodic">周期</option><option value="random">随机</option><option value="burst">突发</option></select></label>
+<label class="field"><span id="pace-label">包间隔（周期）</span><input type="number" min="1" max="1000000" id="pace" value="4"></label>
+<label class="field" id="burst-box" hidden>每次突发包数<input type="number" id="burst-size" min="1" max="1000000" value="4"></label>
+<label class="field">数据包数量<input type="number" min="1" max="1000000" id="packets" value="10"></label>
+<label class="field">Flag (0–255)<input type="number" min="0" max="255" id="flag" value="0"></label>
+<label class="field">每包 Flit 数<input type="number" min="1" max="4096" id="packet-size" value="1"></label>
+</div>
+<button id="traffic-add" class="primary">添加流量</button><div id="traffic-msg" role="status" class="hint"></div>
+<div class="mapping-records"><table><thead><tr><th>源端点 / VC</th><th>目的端点 / VC</th><th>Flag</th><th>注入方式</th><th>包数</th><th>Flit / 包</th><th>操作</th></tr></thead><tbody id="traffic-list"></tbody></table></div>
+</div></dialog>
+
+</main>
+<dialog id="mappings" aria-labelledby="mapping-title">
+<div class="bar"><h2 id="mapping-title">VC 转换</h2><form method="dialog"><button>关闭</button></form></div>
+<div class="side mapping-form">
+<p class="hint" id="rule-help">多个输入映射到同一输出表示合并，同一输入映射到多个输出表示拆分。</p>
+<label class="field" id="direction-field" hidden>依赖方向<select id="direction"><option value="input_waits_output">输入等待输出</option><option value="output_waits_input">输出等待输入</option></select></label>
+<div class="cols"><label class="field">输入链路<select id="mapping-in"></select></label><label class="field">输出链路<select id="mapping-out"></select></label></div>
+<div class="cols"><label class="field">输入 VC<select id="mapping-in-vc"></select></label><label class="field">输出 VC<select id="mapping-out-vc"></select></label></div>
+<button id="mapping-add" class="primary">添加转换</button>
+<p id="mapping-status" class="hint" role="status"></p>
+<div class="mapping-records"><table aria-label="已配置的 VC 转换">
+<thead><tr><th scope="col">来自</th><th scope="col">输入 VC</th><th id="direction-heading" scope="col" hidden>依赖方向</th><th scope="col">发往</th><th scope="col">输出 VC</th><th scope="col">操作</th></tr></thead>
+<tbody id="mapping-list"></tbody>
+</table></div>
+</div>
+</dialog>
+<dialog id="link-dialog" aria-labelledby="link-title">
+<div class="bar"><h2 id="link-title">链路配置</h2><form method="dialog"><button>关闭</button></form></div>
+<div class="side mapping-form">
+<div class="cols"><label class="field">流控方式<select id="link-flow"><option value="credit">Credit</option><option value="ready_valid">Valid/Ready</option></select></label><label id="ready-scope-field" class="field" hidden>Ready 范围<select id="link-ready-scope"><option value="shared">整条链路共享</option><option value="per_vc">按 VC 独立</option></select></label></div>
+<p id="link-flow-hint" class="hint"></p>
+<div class="vc-table-wrap">
+<table class="vc-table link-vcs">
+<thead><tr><th scope="col">VC 编号</th><th scope="col">深度（flit）</th><th scope="col">备注</th><th scope="col">操作</th></tr></thead>
+<tbody id="link-vc-body"></tbody>
+<tfoot><tr><td><input id="link-vc-id" aria-label="新增 VC 编号" type="number" min="0" max="65535"></td><td><input id="link-vc-depth" aria-label="新增 VC 深度" type="number" min="1" max="4096" value="4"></td><td><input id="link-vc-note" aria-label="新增 VC 备注" maxlength="200" placeholder="备注（可选）"></td><td><button id="link-vc-add">新增</button></td></tr></tfoot>
+</table></div>
+<p id="link-status" class="hint" role="status"></p>
+</div>
+</dialog>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const limits = { routers: 64, links: 512 };
+const storageKey = "noc-topology-v1";
+const int = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
+const validId = id => typeof id === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(id);
+const nodeKind = node => node.kind==="endpoint"?"端点":"路由器";
+function legacyMappingKey(rule) {
+  return JSON.stringify([rule.input,rule.in_vc,rule.to,rule.target_input,rule.out_vc]);
+}
+function validLegacyMapping(router, rule, portsByRouter, linkKeys) {
+  if (!rule || typeof rule !== "object") return false;
+  const input=portsByRouter.get(router.id)?.get(rule.input);
+  const output=portsByRouter.get(rule.to)?.get(rule.target_input);
+  return !!(input && output && linkKeys.has(JSON.stringify([router.id,rule.to,rule.target_input])) &&
+    input.vc_ids.includes(rule.in_vc) && output.vc_ids.includes(rule.out_vc));
+}
+function linkKey(link){return JSON.stringify([link.from,link.to,link.input]);}
+function validateLegacy(model) {
+  if (!model || ![1,2].includes(model.schema_version) || !Array.isArray(model.routers) ||
+      !Array.isArray(model.links) || model.routers.length > limits.routers ||
+      model.links.length > limits.links) throw Error("不支持的拓扑格式或模型过大");
+  const legacy = model.schema_version === 1;
+  const routers = new Map();
+  const oldCounts = new Map();
+  for (const router of model.routers) {
+    if (!router || !validId(router.id) || routers.has(router.id) || ![router.x,router.y].every(n=>Number.isFinite(n)&&n>=.06&&n<=.94) ||
+        !Array.isArray(router.inputs)) throw Error("路由器编号、位置或输入端口无效");
+    const ports = new Set();
+    for (const port of router.inputs) {
+      if (!port || !validId(port.id) || ports.has(port.id) ||
+          !int(port.depth,1,4096)) throw Error("输入端口或 VC 参数无效");
+      if(legacy){
+        if(!int(port.vcs,1,64))throw Error("旧格式 VC 数量无效");
+        oldCounts.set(port,port.vcs);
+        port.vc_ids=[];
+      } else if(!Array.isArray(port.vc_ids)||port.vc_ids.length>64||
+                new Set(port.vc_ids).size!==port.vc_ids.length||
+                !port.vc_ids.every(id=>int(id,0,65535))) throw Error("VC 编号无效或重复");
+      ports.add(port.id);
+    }
+    if (!ports.has("local")) throw Error("缺少本地注入端口");
+    routers.set(router.id, new Map(router.inputs.map(port=>[port.id,port])));
+  }
+  const targets = new Map();
+  for (const link of model.links) {
+    if (!link || !routers.has(link.from) || !routers.has(link.to) || link.from===link.to ||
+        !routers.get(link.to).has(link.input) || link.input==="local") throw Error("链路端点无效");
+    const target = link.to + ":" + link.input;
+    if (targets.has(target)) throw Error("输入端口只能连接一条上游链路");
+    targets.set(target, link);
+  }
+  for (const [id,ports] of routers) for (const port of ports.keys()) {
+    if (port !== "local" && !targets.has(id+":"+port)) throw Error("发现未连接的输入端口");
+  }
+  const linkKeys=new Set(model.links.map(linkKey));
+  for(const router of model.routers){
+    if(router.vc_mappings===undefined)continue;
+    if(!Array.isArray(router.vc_mappings))throw Error("VC 转换须为数组");
+    const seen=new Set();
+    for(const rule of router.vc_mappings){
+      if(legacy && rule && typeof rule==="object"){
+        const input=routers.get(router.id)?.get(rule.input);
+        const output=routers.get(rule.to)?.get(rule.target_input);
+        for(const [port,id] of [[input,rule.in_vc],[output,rule.out_vc]]){
+          if(port && int(id,0,oldCounts.get(port)-1) && !port.vc_ids.includes(id))port.vc_ids.push(id);
+        }
+      }
+      if(!validLegacyMapping(router,rule,routers,linkKeys)||seen.has(legacyMappingKey(rule)))throw Error("VC 转换重复或引用了无效端口");
+      seen.add(legacyMappingKey(rule));
+    }
+  }
+  if(legacy){
+    for(const port of oldCounts.keys()){delete port.vcs;port.vc_ids.sort((a,b)=>a-b);}
+    model.schema_version=2;
+  }
+  for(const ports of routers.values())for(const port of ports.values()){
+    if(port.vc_notes===undefined)continue;
+    if(!port.vc_notes||typeof port.vc_notes!=="object"||Array.isArray(port.vc_notes)||
+       !Object.entries(port.vc_notes).every(([id,note])=>
+         port.vc_ids.some(vc=>String(vc)===id)&&typeof note==="string"&&note.length<=200))
+      throw Error("VC 备注无效或引用了不存在的编号");
+  }
+  return model;
+}
+function mappingKey(rule){
+  return JSON.stringify([rule.from_link,rule.in_vc,rule.to_link,rule.out_vc]);
+}
+function isSingleChannel(link){
+  return link?.flow_control==="ready_valid"&&link.vc_ids.length===0;
+}
+function hasChannel(link,id){
+  return id===null?isSingleChannel(link):link.vc_ids.includes(id);
+}
+function flowLabel(link){return link.flow_control==="ready_valid"?"Valid/Ready":"Credit";}
+function channelCount(link){return isSingleChannel(link)?"单通道":link.vc_ids.length+" 个 VC";}
+function validMapping(router,rule,links){
+  const incoming=links.get(rule?.from_link), outgoing=links.get(rule?.to_link);
+  return !!(incoming && outgoing && incoming.to===router.id && outgoing.from===router.id &&
+    hasChannel(incoming,rule.in_vc) && hasChannel(outgoing,rule.out_vc));
+}
+function migrate(model){
+  const old=validateLegacy(model);
+  const ports=new Map(old.routers.map(router=>[router.id,new Map(router.inputs.map(port=>[port.id,port]))]));
+  const incoming=new Map(), outgoing=new Map();
+  const links=old.links.map((link,i)=>{
+    const port=ports.get(link.to).get(link.input), id="L"+i;
+    incoming.set(JSON.stringify([link.to,link.input]),id);
+    outgoing.set(linkKey(link),id);
+    return {id,from:link.from,to:link.to,depth:port.depth,vc_ids:port.vc_ids,
+      ...(port.vc_notes?{vc_notes:port.vc_notes}:{})};
+  });
+  const routers=old.routers.map(router=>{
+    const {id,x,y}=router;
+    const local=ports.get(id).get("local");
+    const result={id,x,y,vc_mappings:[]};
+    const localRules=[];
+    for(const rule of router.vc_mappings??[]){
+      const from_link=incoming.get(JSON.stringify([id,rule.input]));
+      const to_link=outgoing.get(linkKey({from:id,to:rule.to,input:rule.target_input}));
+      if(from_link){
+        result.vc_mappings.push({from_link,in_vc:rule.in_vc,to_link,out_vc:rule.out_vc});
+      }else{
+        localRules.push({...rule,to_link});
+      }
+    }
+    if(local.vc_ids.length||localRules.length)result.legacy_local={port:local,rules:localRules};
+    return result;
+  });
+  return {schema_version:3,routers,links};
+}
+function validate(model){
+  if(model?.schema_version===1||model?.schema_version===2)model=migrate(model);
+  if(!model||model.schema_version!==3||!Array.isArray(model.routers)||!Array.isArray(model.links)||
+     model.routers.length>limits.routers||model.links.length>limits.links)throw Error("不支持的拓扑格式或模型过大");
+  const routers=new Set();
+  for(const router of model.routers){
+    if(!router||!validId(router.id)||routers.has(router.id)||
+       ![router.x,router.y].every(n=>Number.isFinite(n)&&n>=.06&&n<=.94))throw Error("路由器编号或位置无效");
+    router.kind??="router";
+    if(router.program!==undefined&&(router.kind!=="router"||typeof router.program!=="string"||router.program.length>8192))throw Error("路由程序无效或超过 8192 字符");
+    if((router.width!==undefined&&(!Number.isInteger(router.width)||router.width<48||router.width>300))||
+       (router.height!==undefined&&(!Number.isInteger(router.height)||router.height<38||router.height>240)))throw Error("节点尺寸无效");
+    if(!["router","endpoint"].includes(router.kind))throw Error("未知的节点类型");
+    routers.add(router.id);
+  }
+  const links=new Map();
+  for(const link of model.links){
+    if(!link||!validId(link.id)||links.has(link.id)||!routers.has(link.from)||!routers.has(link.to)||
+       link.from===link.to||!Array.isArray(link.vc_ids)||link.vc_ids.length>64||
+       new Set(link.vc_ids).size!==link.vc_ids.length||!link.vc_ids.every(id=>int(id,0,65535)))
+      throw Error("链路、缓冲深度或 VC 编号无效");
+    if(link.vc_depths===undefined&&int(link.depth,1,4096)){
+      link.vc_depths=Object.fromEntries(link.vc_ids.map(id=>[id,link.depth]));
+    }
+    if(!link.vc_depths||typeof link.vc_depths!=="object"||Array.isArray(link.vc_depths)||
+       Object.keys(link.vc_depths).length!==link.vc_ids.length||
+       !link.vc_ids.every(id=>Object.hasOwn(link.vc_depths,id)&&int(link.vc_depths[id],1,4096)))
+      throw Error("每个 VC 都需要一个 1–4096 flit 的缓冲深度");
+    delete link.depth;
+    link.flow_control??="credit";
+    if(!["credit","ready_valid"].includes(link.flow_control))throw Error("未知的链路流控方式");
+    if(link.flow_control==="ready_valid"){
+      link.ready_scope??="shared";
+      if(!["shared","per_vc"].includes(link.ready_scope)||(isSingleChannel(link)&&link.ready_scope!=="shared"))
+        throw Error("Valid/Ready 的 Ready 范围无效");
+    }else delete link.ready_scope;
+    if(link.vc_notes!==undefined&&(!link.vc_notes||typeof link.vc_notes!=="object"||Array.isArray(link.vc_notes)||
+       !Object.entries(link.vc_notes).every(([id,note])=>link.vc_ids.some(vc=>String(vc)===id)&&
+        typeof note==="string"&&note.length<=200)))throw Error("VC 备注无效");
+    links.set(link.id,link);
+  }
+  for(const router of model.routers){
+    if(router.dependencies!==undefined){
+      if(router.kind!=="endpoint"||!Array.isArray(router.dependencies))throw Error("依赖关系必须是端点上的数组");
+      const seen=new Set();
+      for(const rule of router.dependencies){
+        if(!validMapping(router,rule,links)||!["input_waits_output","output_waits_input"].includes(rule.direction))
+          throw Error("端点依赖的链路、通道或方向无效");
+        const key=rule.direction+mappingKey(rule);
+        if(seen.has(key))throw Error("端点依赖重复");
+        seen.add(key);
+      }
+    }
+    if(router.vc_mappings===undefined)continue;
+    if(!Array.isArray(router.vc_mappings))throw Error("VC 转换须为数组");
+    const seen=new Set();
+    for(const rule of router.vc_mappings){
+      if(!validMapping(router,rule,links)||seen.has(mappingKey(rule)))throw Error("VC 转换重复或引用了无效链路");
+      seen.add(mappingKey(rule));
+    }
+  }
+  for(const node of model.routers){
+    if(node.traffic!==undefined && (node.kind!=="endpoint" || !Array.isArray(node.traffic) ||
+      !node.traffic.every(t=>validEndpointFlow(node,t,model))))throw Error("端点流量无效");
+  }
+  for(const l of model.links){
+    if(l.traffic!==undefined&&(!Array.isArray(l.traffic)||!l.traffic.every(t=>validTraffic(l,t,links,model.routers))))
+      throw Error("旧版流量无效");
+    if(l.traffic){
+      const src=model.routers.find(n=>n.id===l.from);
+      for(const t of l.traffic){
+        if(src.kind==="endpoint"){
+          (src.traffic??=[]).push({...t,destination:links.get(t.destination).to});
+        }else{
+          (model.legacy_link_traffic??=[]).push({...t,source_link:l.id});
+        }
+      }
+      delete l.traffic;
+    }
+  }
+  return model;
+}
+function endpointVCs(topology,id,source){
+  const links=topology.links.filter(l=>(source?l.from:l.to)===id);
+  return [...new Set(links.flatMap(l=>isSingleChannel(l)?[null]:l.vc_ids))].sort((a,b)=>(a??-1)-(b??-1));
+}
+function validEndpointFlow(n,t,m){
+  return !!(t&&m.routers.some(d=>d.kind==="endpoint"&&d.id===t.destination)&&
+    endpointVCs(m,n.id,true).includes(t.source_vc)&&endpointVCs(m,t.destination,false).includes(t.destination_vc)&&validPattern(t));
+}
+function validTraffic(l,t,links,nodes){
+  const dst=links.get(t?.destination);
+  return !!(dst&&nodes.some(n=>n.id===dst.to&&n.kind==="endpoint")&&hasChannel(l,t.source_vc)&&hasChannel(dst,t.destination_vc)&&validPattern(t));
+}
+function validPattern(t){
+  if(t.flag!==undefined&&!int(t.flag,0,255))return false;
+  return (["periodic","random","burst"].includes(t.pattern)&&int(t.pace,1,t.pattern==="random"?100:1000000)&&
+    int(t.burst,1,1000000)&&int(t.packets,1,1000000)&&int(t.length,1,4096));
+}
+function mesh(cols, rows) {
+  const result = { schema_version:3, routers:[], links:[] };
+  const at = (x,y) => result.routers[y*cols+x];
+  for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) result.routers.push({
+    id:"R"+(y*cols+x), kind:"router", x:cols===1?.5:.14+.72*x/(cols-1),
+    y:rows===1?.5:.16+.68*y/(rows-1)
+  });
+  function pair(a,b) { addLink(result,a,b); addLink(result,b,a); }
+  for(let y=0;y<rows;y++) for(let x=0;x<cols;x++){
+    if(x+1<cols) pair(at(x,y),at(x+1,y));
+    if(y+1<rows) pair(at(x,y),at(x,y+1));
+  }
+  return result;
+}
+function addLink(model, source, target) {
+  if (source.id===target.id) return false;
+  let number=0;
+  while(model.links.some(link=>link.id==="L"+number))number++;
+  model.links.push({id:"L"+number,from:source.id,to:target.id,flow_control:"credit",vc_ids:[],vc_depths:{}});
+  return true;
+}
+function removeLink(link){
+  model.links=model.links.filter(item=>item!==link);
+}
+function pruneMappings(model){
+  const links=new Map(model.links.map(link=>[link.id,link]));
+  for(const n of model.routers)if(n.traffic)n.traffic=n.traffic.filter(t=>validEndpointFlow(n,t,model));
+  let removed=0;
+  for(const router of model.routers){
+    for(const field of ["vc_mappings","dependencies"]){
+      if(!router[field])continue;
+      const valid=router[field].filter(rule=>validMapping(router,rule,links));
+      removed+=router[field].length-valid.length;
+      router[field]=valid;
+    }
+  }
+  return removed;
+}
+let model = mesh(2,2);
+try { localStorage.removeItem(storageKey); } catch {}
+try {
+  if(performance.getEntriesByType("navigation")[0]?.type==="reload"){
+    const saved=sessionStorage.getItem(storageKey);
+    if(saved)model=validate(JSON.parse(saved));
+  }else sessionStorage.removeItem(storageKey);
+} catch {}
+let selected = model.routers[0]?.id;
+let connecting = false, sourceId;
+let hoveredLink;
+const stage = $("stage"), canvas = $("wires");
+const say = (text) => { $("status").textContent=text; };
+const routerAt = id => model.routers.find(node=>node.id===id);
+function persist(){ try{sessionStorage.setItem(storageKey,JSON.stringify(model));}catch{} window.dispatchEvent(new Event("topology-change")); }
+const blockedLinks=new Set();
+function nodeBox(router,width,height){
+  const w=Math.min(router.width??48,width),h=Math.min(router.height??38,height);
+  const x=Math.max(w/2,Math.min(width-w/2,router.x*width));
+  const y=Math.max(h/2,Math.min(height-h/2,router.y*height));
+  return {x,y,w,h};
+}
+function positionNode(node,router){
+  const {x,y,w,h}=nodeBox(router,stage.clientWidth,stage.clientHeight);
+  Object.assign(node.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px"});
+}
+function layoutLinks(nodes,links,width,height){
+  const positions=new Map(nodes.map(node=>[node.id,nodeBox(node,width,height)]));
+  const sides=new Map(), endpoints=new Map(), result=new Map();
+  function collect(link,id,other,source){
+    const a=positions.get(id),b=positions.get(other),dx=b.x-a.x,dy=b.y-a.y;
+    const verticalSide=Math.abs(dx)*(a.h+b.h)>=Math.abs(dy)*(a.w+b.w);
+    const sign=Math.sign(verticalSide?dx:dy)||1;
+    const key=JSON.stringify([id,verticalSide,sign]);
+    if(!sides.has(key))sides.set(key,[]);
+    // Projection orders neighbors, with opposite offsets for the two directions.
+    const bias=(source?1:-1)*(verticalSide?sign:-sign);
+    sides.get(key).push({link,a,verticalSide,sign,source,order:(verticalSide?b.y:b.x)+bias*5});
+  }
+  for(const link of links){
+    const a=positions.get(link.from),b=positions.get(link.to);
+    endpoints.set(link,{});
+    collect(link,link.from,link.to,true);
+    collect(link,link.to,link.from,false);
+  }
+  for(const group of sides.values()){
+    group.sort((a,b)=>a.order-b.order||a.link.id.localeCompare(b.link.id,"en",{numeric:true})||a.link.id.localeCompare(b.link.id));
+    group.forEach(({link,a,verticalSide,sign,source},index)=>{
+      const spacing=Math.min(15,((verticalSide?a.h:a.w)-10)/Math.max(1,group.length-1));
+      const offset=(index-(group.length-1)/2)*spacing;
+      const x=a.x+(verticalSide?sign*(a.w/2+3):offset);
+      const y=a.y+(verticalSide?offset:sign*(a.h/2+3));
+      endpoints.get(link)[source?"start":"end"]={x,y};
+    });
+  }
+  for(const [link,{start,end}] of endpoints){
+    const dx=end.x-start.x,dy=end.y-start.y,length=Math.hypot(dx,dy);
+    const a=positions.get(link.from),b=positions.get(link.to);
+    if(length<4||dx*(b.x-a.x)+dy*(b.y-a.y)<=0)continue;
+    result.set(link,{x1:start.x,y1:start.y,x2:end.x,y2:end.y,
+      ux:dx/length,uy:dy/length,length});
+  }
+  return result;
+}
+let wireLayout=new Map();
+function wireAt(event){
+  if(event.target.closest(".node")||connecting)return;
+  const rect=stage.getBoundingClientRect();
+  const x=event.clientX-rect.left,y=event.clientY-rect.top;
+  let closest, distance=10;
+  for(const [link,g] of wireLayout){
+    const dx=g.x2-g.x1,dy=g.y2-g.y1;
+    const t=Math.max(0,Math.min(1,((x-g.x1)*dx+(y-g.y1)*dy)/(dx*dx+dy*dy)));
+    const gap=Math.hypot(x-g.x1-t*dx,y-g.y1-t*dy);
+    if(gap<distance){closest=link;distance=gap;}
+  }
+  return closest;
+}
+function setHoveredLink(link){
+  if(hoveredLink===link)return;
+  hoveredLink=link;
+  stage.classList.toggle("link-hot",!!link);
+  $("wire-info").hidden=!link;
+  if(link)$("wire-info").textContent=linkLabel(link)+" · "+flowLabel(link)+" · "+channelCount(link);
+  drawWires();
+}
+stage.addEventListener("mousemove",event=>setHoveredLink(wireAt(event)));
+stage.addEventListener("mouseleave",()=>setHoveredLink(undefined));
+stage.addEventListener("click",event=>{
+  if(event.target.closest(".node")||wireAt(event)||(!selected&&!connecting))return;
+  selected=undefined;connecting=false;sourceId=undefined;
+  render();say("已取消选中");
+});
+stage.addEventListener("dblclick",event=>{const link=wireAt(event);if(link)openLink(link);});
+function drawWires(){
+  const {width,height}=stage.getBoundingClientRect();
+  wireLayout=layoutLinks(model.routers,model.links,width,height);
+  const ratio=devicePixelRatio||1;
+  canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
+  const ctx=canvas.getContext("2d");
+  ctx.scale(ratio,ratio);
+  const related=link=>link.from===selected||link.to===selected;
+  const layer=link=>link===hoveredLink?2:related(link)?1:0;
+  const links=[...model.links].sort((a,b)=>layer(a)-layer(b));
+  for(const link of links){
+    const {from,to}=link;
+    const geometry=wireLayout.get(link);
+    if(!geometry)continue;
+    const {x1,y1,x2,y2,ux,uy}=geometry;
+    const active=link===hoveredLink;
+    const incoming=to===selected,outgoing=from===selected;
+    ctx.globalAlpha=hoveredLink&&!active ? 0.2 : !hoveredLink&&selected&&!related(link) ? 0.27 : 1;
+    ctx.strokeStyle=incoming?"#235fc7":outgoing?"#ac4a12":active?"#203b56":"#879ab1";
+    if(blockedLinks.has(link.id)){ctx.strokeStyle="#ce3626";ctx.globalAlpha=1;}
+    ctx.fillStyle=ctx.strokeStyle;
+    ctx.lineWidth=active?4.5:related(link)?3.6:1.7;
+    ctx.setLineDash(link.flow_control==="ready_valid"?[7,5]:[]);
+    ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(x2,y2);
+    const size=Math.min(geometry.length,active?12:10);
+    const half=size*.52;
+    ctx.lineTo(x2-ux*size-uy*half,y2-uy*size+ux*half);
+    ctx.lineTo(x2-ux*size+uy*half,y2-uy*size-ux*half);ctx.closePath();ctx.fill();
+  }
+}
+function selectRouter(router){
+  if(connecting){
+    if(!sourceId){sourceId=router.id;say("请选择下游路由器");}
+    else if(sourceId===router.id){say("请选择另一台路由器");}
+    else if(model.links.length>=limits.links){say("已达到链路数量上限");}
+    else {
+      const from=sourceId;
+      if(addLink(model,routerAt(from),router)){
+        selected=router.id; connecting=false;sourceId=undefined;
+        say("已新增物理链路 "+linkLabel(model.links.at(-1))+"。重复连接可添加并行链路。");
+        persist();
+      }
+    }
+  } else {
+    selected=router.id;
+    for(const button of $("nodes").children){
+      const active=button.dataset.router===selected;
+      button.classList.toggle("selected",active);
+      button.setAttribute("aria-pressed",active);
+    }
+    drawWires();
+    renderDetails();
+    return;
+  }
+  render();
+}
+function render(){
+  setHoveredLink(undefined);
+  const endpoints=model.routers.filter(node=>node.kind==="endpoint").length;
+  $("counts").textContent=(model.routers.length-endpoints)+" 台路由器 · "+endpoints+" 个端点 · "+model.links.length+" 条有向链路";
+  $("connect").classList.toggle("primary",connecting);
+  $("connect").setAttribute("aria-pressed",connecting);
+  $("connect").textContent=connecting?"取消连接":"连接节点";
+  $("nodes").replaceChildren();
+  for(const router of model.routers){
+    const node=document.createElement("button");
+    node.className="node"+(router.kind==="endpoint"?" endpoint":"")+(router.id===selected?" selected":"")+(router.id===sourceId?" source":"");
+    node.textContent=router.id;node.dataset.router=router.id;positionNode(node,router);
+    node.setAttribute("aria-label",nodeKind(router)+" "+router.id);
+    node.title=nodeKind(router)+" "+router.id;
+    node.setAttribute("aria-pressed",router.id===selected);
+    let drag=null, moved=false;
+    const grip=document.createElement("span");
+    if(!connecting){
+      grip.className="resize-grip";grip.title="拖动调整宽高，双击恢复默认大小";
+      grip.ondblclick=e=>{e.stopPropagation();delete router.width;delete router.height;persist();render();};
+      node.append(grip);
+    }
+    node.onclick=()=>{ if(!moved) selectRouter(router); moved=false; };
+    node.ondblclick=()=>{if(!connecting)openMappings(router,router.kind==="endpoint");};
+    node.onpointerdown=event=>{
+      if(connecting||event.button!==0) return;
+      const resize=event.target===grip;
+      moved=resize;
+      const {x,y,w,h}=nodeBox(router,stage.clientWidth,stage.clientHeight);
+      drag={x:event.clientX,y:event.clientY,resize,w,h,left:x-w/2,top:y-h/2};
+      event.target.setPointerCapture(event.pointerId);
+    };
+    node.onpointermove=event=>{
+      if(!drag) return;
+      const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+      if(!moved&&Math.hypot(dx,dy)<4) return;
+      moved=true;
+      if(drag.resize){
+        router.width=Math.max(48,Math.round(Math.min(300,stage.clientWidth-drag.left,drag.w+dx)));
+        router.height=Math.max(38,Math.round(Math.min(240,stage.clientHeight-drag.top,drag.h+dy)));
+      }
+      const x=drag.left+(drag.resize?router.width/2:drag.w/2+dx);
+      const y=drag.top+(drag.resize?router.height/2:drag.h/2+dy);
+      router.x=Math.min(.94,Math.max(.06,x/stage.clientWidth));
+      router.y=Math.min(.94,Math.max(.06,y/stage.clientHeight));
+      positionNode(node,router);
+      drawWires();
+    };
+    node.onpointerup=node.onpointercancel=()=>{drag=null;if(moved)persist();};
+    $("nodes").append(node);
+  }
+  drawWires();
+  renderDetails();
+}
+function renderDetails(){
+  const router=routerAt(selected);
+  $("details").hidden=!router;$("empty").hidden=!!router;$("remove").disabled=!router;
+  $("router-title").textContent=router?nodeKind(router)+" "+router.id:"节点";
+  $("endpoint-flow").hidden=$("edit-dependencies").hidden=router?.kind!=="endpoint";
+  $("program-open").hidden=router?.kind!=="router";
+  $("program-open").textContent=router?.program?"路由程序 · 已启用":"路由程序";
+  if(!router) return;
+  $("links").replaceChildren();
+  for(const link of model.links.filter(link=>link.to===selected||link.from===selected)){
+    const row=document.createElement("div");row.className="link";
+    const label=document.createElement("span");label.textContent=linkLabel(link);
+    const remove=document.createElement("button");remove.textContent="移除";remove.setAttribute("aria-label","移除 "+label.textContent);
+    remove.onclick=()=>{removeLink(link);const n=pruneMappings(model);persist();render();say(n?"已移除链路及 "+n+" 条相关转换或依赖":"已移除链路");};
+    const edit=document.createElement("button");edit.textContent="配置 VC";edit.onclick=()=>openLink(link);
+    label.textContent=linkLabel(link)+" · "+flowLabel(link)+" · "+channelCount(link);
+    row.append(label,edit,remove);$("links").append(row);
+  }
+  if(!$("links").children.length){ const empty=document.createElement("p");empty.className="hint";empty.textContent="暂无连接";$("links").append(empty); }
+}
+let mappingRouter, editingLink, ruleField, ruleName;
+const mappingHelp=$("rule-help").textContent;
+const dependencyHelp=()=>{
+  $("rule-help").textContent=$("direction").value==="input_waits_output"
+    ?"输入等待输出：输出通道可用后，端点才能接收或释放该输入。"
+    :"输出等待输入：收到指定输入后，端点才能产生该输出。";
+};
+$("direction").onchange=dependencyHelp;
+const dependencyButton=document.createElement("button");
+dependencyButton.id="edit-dependencies";
+dependencyButton.textContent="编辑输入输出依赖";
+dependencyButton.onclick=()=>openMappings(routerAt(selected),true);
+$("edit-mappings").before(dependencyButton);
+let inputs=[], outputs=[];
+const linkLabel=link=>link.id+" · "+link.from+" → "+link.to;
+const byId=id=>model.links.find(link=>link.id===id);
+function vcChoices(select,link){
+  const channels=isSingleChannel(link)?[new Option("单通道","single")]:
+    (link?.vc_ids??[]).map(id=>new Option(String(id),String(id)));
+  select.replaceChildren(new Option("请选择",""),...channels);
+  select.disabled=!channels.length;
+}
+function selectedChannel(select){return select.value==="single"?null:Number(select.value);}
+function updateMappingActions(){
+  $("mapping-add").disabled=$("mapping-in-vc").value===""||$("mapping-out-vc").value==="";
+}
+function updateMappingVCs(){
+  for(const side of ["in","out"]){
+    const link=byId($("mapping-"+side).value);
+    const select=$("mapping-"+side+"-vc");
+    vcChoices(select,link);
+  }
+  updateMappingActions();
+}
+function drawMappings(){
+  const list=$("mapping-list");
+  list.replaceChildren();
+  const dependency=ruleField==="dependencies";
+  for(const rule of mappingRouter[ruleField]??[]){
+    const row=list.insertRow();
+    const input=byId(rule.from_link), output=byId(rule.to_link);
+    for(const [link,router,vc,type] of [[input,input.from,rule.in_vc,"input"],[output,output.to,rule.out_vc,"output"]]){
+      const endpoint=row.insertCell();
+      const parallel=model.links.filter(item=>item.from===link.from&&item.to===link.to).length>1;
+      endpoint.textContent=router+(parallel||dependency?" · "+link.id:"");
+      const tag=document.createElement("span");tag.className="vc-tag "+type;tag.textContent=vc===null?"单通道":String(vc);
+      row.insertCell().append(tag);
+      if(dependency&&type==="input")row.insertCell().textContent=rule.direction==="input_waits_output"?"输入等待输出":"输出等待输入";
+    }
+    const remove=document.createElement("button");remove.textContent="移除";
+    remove.setAttribute("aria-label","移除 "+input.id+" 与 "+output.id+" 的"+ruleName);
+    remove.onclick=()=>{mappingRouter[ruleField]=mappingRouter[ruleField].filter(item=>item!==rule);persist();drawMappings();$("mapping-status").textContent="已移除"+ruleName;};
+    row.insertCell().append(remove);
+  }
+  if(!list.children.length){const empty=list.insertRow().insertCell();empty.colSpan=dependency?6:5;empty.className="hint";empty.textContent="暂无"+ruleName;}
+}
+function openMappings(router,dependency=false){
+  ruleField=dependency?"dependencies":"vc_mappings";
+  ruleName=dependency?"依赖":"转换";
+  $("direction-field").hidden=$("direction-heading").hidden=!dependency;
+  $("mapping-add").textContent="添加"+ruleName;
+  if(dependency)dependencyHelp();
+  else $("rule-help").textContent=mappingHelp+(router.kind==="endpoint"?"":" 单通道 Valid/Ready 输入默认转发到不回到上一节点的单通道输出。手动配置后，该输入仅使用指定转换。");
+  mappingRouter=router;
+  inputs=model.links.filter(link=>link.to===router.id);
+  outputs=model.links.filter(link=>link.from===router.id);
+  const title=dependency?"输入输出依赖":"VC 转换";
+  $("mapping-title").textContent=nodeKind(router)+" "+router.id+" 的"+title;
+  $("mapping-list").closest("table").setAttribute("aria-label","已配置的"+title);
+  for(const [side,links] of [["in",inputs],["out",outputs]]){
+    $("mapping-"+side).replaceChildren(...links.map(link=>new Option(linkLabel(link)+" · "+channelCount(link),link.id)));
+  }
+  const legacy=router.legacy_local;
+  const hints=[];
+  if(!inputs.length||!outputs.length)hints.push("需要至少一条输入链路和一条输出链路。");
+  else if(!inputs.some(link=>link.vc_ids.length||isSingleChannel(link))||
+          !outputs.some(link=>link.vc_ids.length||isSingleChannel(link)))hints.push("先双击连线配置流控和通道。");
+  if(legacy)hints.push("旧版的本地注入配置已随 JSON 保留，请通过实际连线重新配置转换。");
+  $("mapping-status").textContent=hints.join(" ");
+  updateMappingVCs();drawMappings();
+  $("mappings").showModal();
+}
+$("edit-mappings").onclick=()=>openMappings(routerAt(selected));
+$("mapping-in").onchange=$("mapping-out").onchange=updateMappingVCs;
+$("mapping-in-vc").onchange=$("mapping-out-vc").onchange=updateMappingActions;
+$("mapping-add").onclick=()=>{
+  if($("mapping-add").disabled)return;
+  const rule={from_link:$("mapping-in").value,in_vc:selectedChannel($("mapping-in-vc")),
+    to_link:$("mapping-out").value,out_vc:selectedChannel($("mapping-out-vc"))};
+  if(ruleField==="dependencies")rule.direction=$("direction").value;
+  const rules=mappingRouter[ruleField]??=[];
+  if(rules.some(item=>mappingKey(item)===mappingKey(rule)&&(ruleField==="vc_mappings"||item.direction===rule.direction))){$("mapping-status").textContent="这条"+ruleName+"已经存在";return;}
+  rules.push(rule);persist();drawMappings();$("mapping-status").textContent="已添加"+ruleName;
+};
+function setVCNote(link,id,note){
+  if(note){link.vc_notes??={};link.vc_notes[id]=note;}
+  else if(link.vc_notes)delete link.vc_notes[id];
+}
+function refreshLink(){
+  persist();drawLinkVCs();updateLinkFlow();drawWires();renderDetails();
+}
+function updateLinkFlow(){
+  $("link-flow").value=editingLink.flow_control;
+  $("ready-scope-field").hidden=editingLink.flow_control!=="ready_valid"||!editingLink.vc_ids.length;
+  $("link-ready-scope").value=editingLink.ready_scope??"shared";
+  $("link-flow-hint").textContent=isSingleChannel(editingLink)?"Valid/Ready 单通道。若添加 VC，链路会改为使用编号通道。":"";
+}
+$("link-flow").onchange=()=>{
+  editingLink.flow_control=$("link-flow").value;
+  if(editingLink.flow_control==="ready_valid")editingLink.ready_scope="shared";
+  else delete editingLink.ready_scope;
+  const removed=pruneMappings(model);
+  refreshLink();
+  $("link-status").textContent="已更新流控方式"+(removed?"，并移除 "+removed+" 条失效转换或依赖":"");
+};
+$("link-ready-scope").onchange=()=>{
+  editingLink.ready_scope=$("link-ready-scope").value;
+  persist();$("link-status").textContent="已保存 Ready 范围";
+};
+function drawLinkVCs(){
+  const body=$("link-vc-body");
+  body.replaceChildren();
+  for(const id of editingLink.vc_ids){
+    const row=body.insertRow();
+    row.insertCell().textContent=String(id);
+    const depth=document.createElement("input");
+    depth.type="number";depth.min=1;depth.max=4096;depth.value=editingLink.vc_depths[id];
+    depth.setAttribute("aria-label","VC "+id+" 的缓冲深度");
+    depth.onchange=()=>{
+      const value=depth.valueAsNumber;
+      if(!int(value,1,4096)){
+        depth.value=editingLink.vc_depths[id];$("link-status").textContent="深度须为 1–4096 的整数";return;
+      }
+      editingLink.vc_depths[id]=value;persist();$("link-status").textContent="已保存编号 "+id+" 的缓冲深度";
+    };
+    row.insertCell().append(depth);
+    const note=document.createElement("input");
+    note.maxLength=200;note.placeholder="备注（可选）";note.value=editingLink.vc_notes?.[id]??"";
+    note.setAttribute("aria-label","VC "+id+" 的备注");
+    note.oninput=()=>{setVCNote(editingLink,id,note.value);persist();};
+    row.insertCell().append(note);
+    const remove=document.createElement("button");remove.textContent="删除";remove.className="danger";
+    remove.setAttribute("aria-label","删除 VC "+id);
+    remove.onclick=()=>{
+      editingLink.vc_ids=editingLink.vc_ids.filter(value=>value!==id);
+      delete editingLink.vc_depths[id];
+      if(isSingleChannel(editingLink))editingLink.ready_scope="shared";
+      setVCNote(editingLink,id,"");
+      const removed=pruneMappings(model);
+      refreshLink();
+      $("link-status").textContent="已删除编号 "+id+(removed?"，并移除 "+removed+" 条相关转换或依赖":"");
+    };
+    row.insertCell().append(remove);
+  }
+}
+function openLink(link){
+  editingLink=link;
+  $("link-title").textContent=linkLabel(link)+" 的链路配置";
+  $("link-vc-depth").value=4;
+  $("link-vc-id").value=$("link-vc-note").value="";
+  $("link-status").textContent="";
+  drawLinkVCs();updateLinkFlow();$("link-dialog").showModal();
+}
+$("link-vc-add").onclick=()=>{
+  const id=$("link-vc-id").valueAsNumber;
+  const depth=$("link-vc-depth").valueAsNumber;
+  if(!int(id,0,65535)){$("link-status").textContent="请输入 0–65535 的整数编号";return;}
+  if(!int(depth,1,4096)){$("link-status").textContent="深度须为 1–4096 的整数";return;}
+  if(editingLink.vc_ids.includes(id)){$("link-status").textContent="已有编号 "+id;return;}
+  if(editingLink.vc_ids.length>=64){$("link-status").textContent="每条连线最多可添加 64 个 VC";return;}
+  editingLink.vc_ids.push(id);editingLink.vc_ids.sort((a,b)=>a-b);
+  editingLink.vc_depths[id]=depth;
+  const removed=pruneMappings(model);
+  setVCNote(editingLink,id,$("link-vc-note").value);
+  $("link-vc-id").value=$("link-vc-note").value="";
+  refreshLink();$("link-vc-id").focus();$("link-status").textContent="已新增编号 "+id+(removed?"，并移除 "+removed+" 条失效转换或依赖":"");
+};
+$("link-vc-id").onkeydown=$("link-vc-depth").onkeydown=$("link-vc-note").onkeydown=event=>{
+  if(event.key==="Enter"){event.preventDefault();$("link-vc-add").click();}
+};
+function replace(next){model=next; selected=model.routers[0]?.id;connecting=false;sourceId=undefined;persist();render();}
+$("mesh").onclick=()=>{
+  const cols=$("cols").valueAsNumber,rows=$("rows").valueAsNumber;
+  if(!int(rows,1,6)||!int(cols,1,6)){say("行和列须为 1–6 的整数");return;}
+  if(model.routers.length&&!confirm("用新的 Mesh 替换当前拓扑？"))return;
+  replace(mesh(cols,rows));say("已生成 "+cols+" × "+rows+" Mesh");
+};
+function addNode(kind){
+  if(model.routers.length>=limits.routers){say("已达到节点数量上限");return;}
+  const prefix=kind==="endpoint"?"E":"R";
+  let i=0;while(routerAt(prefix+i))i++;
+  const id=prefix+i;
+  let slot=0;
+  while(slot<64&&model.routers.some(router=>Math.hypot(router.x-(.12+(slot%8)*.106),router.y-(.12+Math.floor(slot/8)*.106))<.06))slot++;
+  if(slot===64)slot=model.routers.length;
+  model.routers.push({id,kind,x:.12+(slot%8)*.106,y:.12+Math.floor(slot/8)*.106});
+  selected=id;persist();render();say("已添加 "+id);
+}
+$("add").onclick=()=>addNode("router");
+$("add-endpoint").onclick=()=>addNode("endpoint");
+$("remove").onclick=()=>{
+  if(!selected||!confirm("删除 "+selected+" 及其相连的链路？"))return;
+  for(const link of model.links.filter(link=>link.from===selected||link.to===selected))removeLink(link);
+  pruneMappings(model);
+  replace({...model,routers:model.routers.filter(router=>router.id!==selected),links:model.links});
+  say("已删除节点");
+};
+$("connect").onclick=()=>{connecting=!connecting;sourceId=undefined;render();say(connecting?"请选择上游节点。重复连接同一对节点可新增物理链路。":"已退出连接模式");};
+$("open").onclick=()=>$("file").click();
+$("file").onchange=async()=>{
+  const file=$("file").files[0]; if(!file)return;
+  try{
+    if(file.size>2*1024*1024)throw Error("文件超过 2 MB");
+    const next=validate(JSON.parse(await file.text()));
+    if(!model.routers.length||confirm("用导入的文件替换当前拓扑？")){replace(next);say("已导入 "+file.name);}
+  }catch(error){say("导入失败："+error.message);}
+  $("file").value="";
+};
+$("export").onclick=()=>{
+  const url=URL.createObjectURL(new Blob([JSON.stringify(validate(model),null,2)+"\n"],{type:"application/json"}));
+  const link=document.createElement("a");link.href=url;link.download="noc-topology.json";link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);say("已导出拓扑和输入 VC 参数");
+};
+new ResizeObserver(()=>{
+  for(const node of $("nodes").children)positionNode(node,routerAt(node.dataset.router));
+  drawWires();
+}).observe(stage);
+render();
+</script>
+<dialog id="program"><div class="bar"><h2 id="program-title"></h2><form method="dialog"><button>取消</button></form></div>
+<div class="side">
+<label class="field">路由模式<select id="program-mode"><option value="table">默认转换表</option><option value="custom">自定义程序 · 按端点流量</option></select></label>
+<div id="program-ports" class="hint"></div>
+<div class="actions"><button id="program-ping">填入 Ping-Pong</button><button id="program-credit">按 Credit 选择</button></div>
+<textarea id="program-text" aria-label="路由程序" rows="10" maxlength="8192" spellcheck="false"></textarea>
+<p class="hint">每行一条指令，首个命中的 return 决定下一跳。无匹配时等待。on_grant 只在包头成功转发时执行。切回默认转换表并保存会清除程序。</p>
+<details><summary>语法与可用变量</summary><p class="hint">可读取 pkt.flag、pkt.src、pkt.dst、pkt.id、pkt.length、input.link、input.vc、cycle、state.变量。节点和链路名加双引号，单通道写 single。支持 credit("L1", 0)、ready("L1", 0)、整数比较、按位 &amp; 和逻辑 &amp;&amp;。状态更新支持 =、+=、^= 和整数常量。</p></details>
+<div id="program-error" role="alert"></div><button id="program-save" class="primary">保存路由程序</button>
+</div></dialog>
+<script src="routing.js"></script>
+<script src="traffic.js"></script>
+<script src="simulation.js"></script>
+</body>
+</html>

@@ -1,3 +1,33 @@
+## C++ 多人版快速启动
+
+Linux x86-64 可以直接使用仓库中的静态二进制。每人独立编辑和仿真。默认监听全部 IPv4 网卡，仅在可信局域网使用，服务没有登录或 HTTPS。
+
+```bash
+./start.sh
+./start.sh status
+./start.sh restart --threads 4 --max-sessions 64 --timeout 1200
+./start.sh stop
+```
+
+访问 http://服务器IP:8765 。只在本机使用可执行 `./start.sh --bind 127.0.0.1`。默认后台运行，日志及 PID 存在 .run/。端口用作实例标识，改端口后请在 status、stop 和 restart 时也指定相同的 --port。重启不自动记忆上次参数。前台调试使用 `./start.sh foreground`。
+
+| 参数 | 环境变量 | 默认值 |
+|---|---|---|
+| --bind | NOC_BIND | 0.0.0.0 |
+| --port | NOC_PORT | 8765 |
+| --threads | NOC_THREADS | 4 |
+| --max-sessions | NOC_MAX_SESSIONS | 64 |
+| --timeout | NOC_TIMEOUT | 1200 秒 |
+
+命令行覆盖环境变量。NOC_RUN_DIR 可指定运行目录。NOC_BIN 可指定其他可执行文件。原 fnOS 上的 systemd 服务独立管理，已占用 8765 时可用 `./start.sh --port 8766` 另开实例。
+
+- bin/linux-x86_64/noc-tool 为当前多人版。native/ 包含 C++ 源码、内嵌网页、构建和测试，详见 [开发说明](native/README.md)。在仓库根目录执行 `(cd native && bash embed.sh)`，再执行 `NOC_BIN="$PWD/native/noc-tool" ./start.sh --port 8766` 测试新构建。
+- public/ 保留历史 WebAssembly 版本，包含可下载的内核源码。部署 C++ 版时只启动二进制，无须另行发布静态目录。
+- 多人版保留旧内核随机数兼容逻辑。尚未在 CentOS 7 实机验证。旧版专用兼容构建未包含本次线程池升级，保存在 bin/legacy/。
+
+---
+
+
 # linson-NoC-tool
 
 在浏览器里编辑 NoC 拓扑，为每条连线配置虚通道（VC），在路由器上配置转换关系。模型可以保存为 JSON，之后重新导入继续编辑。

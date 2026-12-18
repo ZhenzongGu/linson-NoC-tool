@@ -1,0 +1,77 @@
+(()=>{
+  let sim,plan,timer,revision=0,settings;
+  const fields=["sim-source","sim-cycles","sim-period","sim-duration"];
+  const report=s=>$("sim-status").textContent=s;
+  function pause(){
+    clearTimeout(timer);timer=null;
+    $("sim-run").textContent="运行";
+  }
+  function reset(){
+    $("route-state").textContent="";
+    if(sim)request("/close",{session:sim.id}).catch(()=>{});
+    pause();revision++;sim=null;blockedLinks.clear();drawWires();
+    $("sim-data").replaceChildren();$("packet-panel").hidden=true;
+    for(const id of ["sim-period","sim-duration"])$(id).parentElement.hidden=$("sim-source").value===directed;
+    $("sim-stats").textContent="尚未运行";
+    report("单通道 Valid/Ready 默认转发到其他单通道链路。涉及 VC 时请双击路由器配置转换。");
+  }
+  function refresh(){
+    reset();
+    const s=$("sim-source"),v=s.value;
+    s.replaceChildren(new Option("所有端点输出",""),...model.routers.filter(n=>n.kind==="endpoint").map(n=>new Option(n.id,n.id)));
+    if(trafficRows(model).length){
+      s.prepend(new Option("按端点流量配置",directed));s.value=directed;
+    }else if(routerAt(v)?.kind==="endpoint")s.value=v;
+    reset();
+    if(model.legacy_link_traffic?.length)report("旧版路由器注入规则已保留在 JSON 中，请改用源端点重新配置。");
+  }
+  window.addEventListener("topology-change",refresh);
+  fields.forEach(id=>$(id).oninput=reset);
+  $("sim-reset").onclick=reset;
+  $("sim-example").onclick=()=>{
+    if(!confirm("示例将替换并保存当前拓扑。请先导出需要保留的 JSON。继续？"))return;
+    const demo={schema_version:3,routers:[
+      {id:"E0",kind:"endpoint",x:.14,y:.5},
+      {id:"R0",kind:"router",x:.5,y:.5,vc_mappings:[{from_link:"L0",in_vc:0,to_link:"L1",out_vc:null}]},
+      {id:"E1",kind:"endpoint",x:.86,y:.5}
+    ],links:[
+      {id:"L0",from:"E0",to:"R0",flow_control:"credit",vc_ids:[0],vc_depths:{0:4}},
+      {id:"L1",from:"R0",to:"E1",flow_control:"ready_valid",vc_ids:[],vc_depths:{}}
+    ]};
+    $("sim-source").value="";
+    replace(validate(demo));
+  };
+  function configure(){
+    const nums=fields.slice(1).map(id=>{
+      if($("sim-source").value===directed&&id!=="sim-cycles")return id==="sim-period"?1:0;
+      if(!$(id).checkValidity()||!$(id).value)throw Error("请检查周期参数，仿真周期和注入间隔至少为 1");
+      return $(id).valueAsNumber;
+    });
+    settings=nums;
+  }
+  function show(){
+    $("route-state").textContent=plan.states.map((s,i)=>s+" = "+sim.stateValue(i)).join("  ·  ");
+    const v=sim.statValue,t=v(-1,0),sent=v(-1,1),done=v(-1,2),idle=v(-1,3);
+    $("sim-stats").textContent="周期 "+t+" / "+settings[0]+"　注入 "+sent+"　送达 "+done+"　在途 "+(sent-done)+"　连续无进展 "+idle;
+    const rows=document.createDocumentFragment();blockedLinks.clear();
+    plan.queues.forEach((q,i)=>{
+      const row=document.createElement("tr");
+      if(v(i,5)){blockedLinks.add(q.link.id);row.className="stalled";}
+      for(const value of [linkLabel(byId(q.link)),q.vc??"单通道",v(i,0)+" / "+q.cap,q.ready?(v(i,6)?"Ready":"等待"):v(i,1),v(i,2),v(i,4)]){
+        row.insertCell().textContent=value;
+      }
+      rows.append(row);
+    });
+    $("sim-data").replaceChildren(rows);drawWires();
+    if(plan.flows.length){
+      $("packet-panel").hidden=false;$("packet-data").replaceChildren();
+      plan.flows.forEach((f,i)=>{
+        const row=$("packet-data").insertRow();
+        for(const value of [f.source,f.destination,f.args[3],sim.flowValue(i,0),sim.flowValue(i,1)])row.insertCell().textContent=value;
+      });
+      $("sim-stats").textContent+="（Flit）";
+      if(t>=settings[0]&&plan.flows.some((f,i)=>sim.flowValue(i,1)<f.args[3]))plan.warnings.push("尚有数据包未送达，请检查阻塞或增加仿真周期");
+    }
+    report([...plan.warnings,...(sent>done&&idle>=16?["连续 16 周期以上无传输，可能死锁，请检查红色链路和未配置的转换"]:[])].join("；")||"红色表示上一周期有输入未能释放");
+    if(t>=settings[0])pause();
+  }

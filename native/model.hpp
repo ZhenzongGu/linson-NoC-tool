@@ -1,0 +1,227 @@
+#include <bits/stdc++.h>
+#include <nlohmann/json.hpp>
+#include "kernel.hpp"
+using namespace std;
+using J=nlohmann::json;
+void require(bool ok,string msg="配置参数无效"){if(!ok)throw runtime_error(msg);}
+int num(const J& v,int lo=0,int hi=1000000){
+    require(v.is_number_integer()&&v>=lo&&v<=hi);
+    return v.get<int>();
+}
+int vc(const J& v){return v.is_null()?-1:num(v,0,65535);}
+struct Channel {string id,a,b;int v;};
+struct Run {
+    Kernel k{};
+    vector<Channel> channels;
+    map<pair<string,int>,int> ids;
+    map<string,int> nodes,links;
+    set<string> endpoints;
+    map<string,set<int>> programs;
+    vector<vector<int>> edges,back;
+    J plan={{"states",J::array()},{"queues",J::array()},{"warnings",J::array()},{"flows",J::array()}};
+    int cycles=0,period=0,duration=0;
+    int lookup(string id,int v){
+        require(ids.count({id,v}),"找不到通道 "+id);
+        return ids.at({id,v});
+    }
+    void op(int n,int kind,int a,int b=0,int c=0,int d=0){
+        require(k.instruction(n,kind,a,b,c,d)==0,"路由指令或路径表超限");
+    }
+    void compile(string id,string code){
+        require(nodes.count(id)&&!endpoints.count(id)&&code.size()<=32768,"路由器或程序长度无效");
+        int n=nodes.at(id)+1,line=0;
+        map<string,int> vars;
+        istringstream input(code);
+        string raw;
+        try{
+          while(getline(input,raw)){
+            line++;
+            vector<string> tokens;
+            for(size_t i=0;i<raw.size();){
+                unsigned char ch=raw[i];
+                if(isspace(ch)){i++;continue;}
+                if(raw.substr(i,2)=="//")break;
+                size_t p=i++;
+                if(ch=='"'){i=raw.find('"',i);require(i!=string::npos,"缺少引号");i++;}
+                else if(isalnum(ch)||ch=='_'){
+                    while(i<raw.size()&&(isalnum((unsigned char)raw[i])||raw[i]=='_'||raw[i]=='.'))i++;
+                }else if(i<raw.size()&&(raw[i]=='='||(ch=='&'&&raw[i]=='&')))i++;
+                tokens.push_back(raw.substr(p,i-p));
+            }
+            if(tokens.empty())continue;
+            size_t p=0;
+            auto take=[&](){require(p<tokens.size(),"指令不完整");return tokens[p++];};
+            auto eat=[&](string s){if(p<tokens.size()&&tokens[p]==s){p++;return true;}return false;};
+            auto need=[&](string s){require(eat(s),"需要 "+s);};
+            auto integer=[](string s){
+                size_t len=0;long v=stol(s,&len,s.substr(0,2)=="0x"?16:10);
+                require(len==s.size()&&v>=0&&v<=INT_MAX,"整数无效");return int(v);
+            };
+            auto port=[&](){
+                need("(");auto s=take();need(",");auto v=take();need(")");
+                require(s.size()>=2&&s.front()=='"',"链路名需要双引号");
+                int i=lookup(s.substr(1,s.size()-2),v=="single"||v=="null"?-1:integer(v));
+                require(channels[i].a==id,"不是当前节点的输出");return i;
+            };
+            auto arg=[&](int left)->pair<int,int>{
+                string s=take();
+                static const vector<string> fields={"","pkt.flag","pkt.src","pkt.dst","pkt.id","pkt.length","input.link","input.vc","cycle"};
+                auto it=find(fields.begin(),fields.end(),s);
+                if(it!=fields.end())return {int(it-fields.begin()),0};
+                if(s=="single"||s=="null")return {0,-1};
+                if(vars.count(s))return {9,vars.at(s)};
+                if(s=="credit"||s=="ready")return {s=="credit"?10:11,port()};
+                if(s.front()=='"'){
+                    string name=s.substr(1,s.size()-2);
+                    require(left==2||left==3||left==6,"字符串仅用于链路和节点");
+                    return {0,(left==6?links:nodes).at(name)};
+                }
+                return {0,integer(s)};
+            };
+            if(eat("state")){
+                eat("int");string name=take();need("=");
+                require(vars.size()<8&&!vars.count("state."+name)&&name.find('.')==string::npos&&(isalnum((unsigned char)name.front())||name.front()==95),"状态名无效、重复或超过 8 个");
+                int i=plan["states"].size();require(i<512);
+                vars["state."+name]=i;plan["states"].push_back(id+"."+name);op(n,0,i,integer(take()));
+            }else{
+                bool grant=eat("on_grant");
+                if(eat("if")){
+                    need("(");
+                    do{
+                        auto x=arg(0);string cmp=take();auto y=arg(x.first);
+                        static const map<string,int> types={{"==",10},{"!=",11},{"<",12},{"<=",13},{">",14},{">=",15},{"&",16}};
+                        op(n,types.at(cmp),x.first,x.second,y.first,y.second);
+                    }while(eat("&&"));
+                    need(")");
+                }
+                if(grant){
+                    int i=vars.at(take());string a=take();
+                    require(a=="="||a=="^="||a=="+=","状态更新符无效");
+                    op(n,a=="="?2:a=="^="?3:4,i,integer(take()));
+                }else{
+                    need("return");need("Route");int out=port();
+                    programs[id].insert(out);op(n,1,out);
+                }
+            }
+            eat(";");require(p==tokens.size(),"每行只允许一条指令");
+          }
+          require(programs.count(id),"需要 return Route");
+        }catch(exception& e){throw runtime_error(id+" 第 "+to_string(line)+" 行："+e.what());}
+    }
+    void init(J& req,bool check){
+        auto &m=req.at("model"),&ns=m.at("routers"),&ls=m.at("links");
+        require(ns.is_array()&&ls.is_array()&&ns.size()<=64&&ls.size()<=512);
+        string source=req.value("source","");
+        for(auto& n:ns){
+            string id=n.at("id");require(id.size()<=32&&!nodes.count(id));
+            nodes.emplace(id,nodes.size());
+            if(n.at("kind")=="endpoint")endpoints.insert(id);
+        }
+        for(auto& l:ls){
+            string id=l.at("id"),a=l.at("from"),b=l.at("to");
+            require(id.size()<=32&&!links.count(id)&&a!=b&&nodes.count(a)&&nodes.count(b));
+            int idx=links.size();links[id]=idx;
+            bool ready=l.value("flow_control","credit")=="ready_valid";
+            auto vs=l.at("vc_ids");require(vs.is_array()&&vs.size()<=64);
+            if(ready&&vs.empty())vs.push_back(nullptr);
+            if(vs.empty())plan["warnings"].push_back(id+" 未配置 VC");
+            for(auto& v:vs){
+                int val=vc(v),cap=val<0?1:num(l.at("vc_depths").at(to_string(val)),1,4096);
+                require(!ids.count({id,val}));
+                int i=k.channel(idx,cap,source.empty()?endpoints.count(a):source==a,endpoints.count(b),ready&&l.value("ready_scope","shared")=="shared");
+                require(i>=0);ids[{id,val}]=i;channels.push_back({id,a,b,val});
+                plan["queues"].push_back({{"link",id},{"vc",v},{"ready",ready},{"cap",cap}});
+            }
+        }
+        if(check){compile(req.at("id"),req.at("program"));return;}
+        cycles=num(req.at("settings").at(0),1);period=num(req.at("settings").at(1),1);duration=num(req.at("settings").at(2));
+        edges.resize(k.count);back.resize(k.count);
+        auto connect=[&](int i,int j,int kind){
+            require(k.relation(i,j,kind)==0,"转换总数超限");if(!kind)edges[i].push_back(j);
+        };
+        for(auto& n:ns){
+            string id=n.at("id");if(n.contains("program")&&n.at("program")!="")compile(id,n.at("program"));
+            for(string field:{"vc_mappings","dependencies"})if(n.contains(field))for(auto& r:n.at(field)){
+                int i=lookup(r.at("from_link"),vc(r.at("in_vc"))),j=lookup(r.at("to_link"),vc(r.at("out_vc")));
+                require(channels[i].b==id&&channels[j].a==id);
+                connect(i,j,field=="vc_mappings"?0:r.at("direction")=="input_waits_output"?1:2);
+            }
+        }
+        int total=0,missing=0;bool inject=false;
+        vector<int> single;
+        for(int i=0;i<k.count;i++)if(channels[i].v<0)single.push_back(i);
+        for(int i=0;i<k.count;i++){
+            auto &ch=channels[i];auto &q=k.q[i];
+            if(q.source&&!q.response)inject=true;
+            if(ch.v<0&&!q.sink&&!q.routed)for(int j:single)
+                if(channels[j].a==ch.b&&channels[j].b!=ch.a)connect(i,j,0);
+            if(programs.count(ch.b)){
+                auto &out=programs.at(ch.b);edges[i].assign(out.begin(),out.end());
+                op(nodes.at(ch.b)+1,-1,i,ch.v);
+            }
+            if(!q.sink&&edges[i].empty())missing++;
+            total+=edges[i].size();require(total<=262144,"候选路径过多");
+            for(int j:edges[i])back[j].push_back(i);
+        }
+        if(source=="@traffic"){
+            for(auto& n:ns)if(n.contains("traffic"))for(auto &t:n.at("traffic"))addFlow(n.at("id"),t);
+            require(k.nf>0,"请先添加端点流量");
+        }else{
+            require(programs.empty(),"自定义程序需要按端点流量配置");
+            if(!inject)plan["warnings"].push_back("没有可注入通道");
+            if(missing)plan["warnings"].push_back(to_string(missing)+" 个输入缺少转换");
+        }
+    }
+    void addFlow(string a,J& t){
+        string b=t.at("destination"),mode=t.at("pattern");
+        int x=vc(t.at("source_vc")),y=vc(t.at("destination_vc"));
+        require(endpoints.count(a)&&endpoints.count(b));
+        int len=num(t.at("length"),1,4096),packets=num(t.at("packets"),1);
+        int f=k.flow(mode=="random"?1:mode=="burst"?2:0,num(t.at("pace"),1),num(t.at("burst"),1),packets,len);
+        require(f>=0,"流量或缓冲超限");
+        int flag=num(t.value("flag",0),0,255);
+        vector<int> prev(k.count,-1),todo,targets;
+        for(int i=0;i<k.count;i++){
+            auto &ch=channels[i];
+            if(ch.a==a&&ch.v==x){todo.push_back(i);prev[i]=i;}
+            if(ch.b==b&&ch.v==y)targets.push_back(i);
+        }
+        int end=-1;
+        for(size_t j=0;j<todo.size();j++){
+            int i=todo[j];
+            if(channels[i].b==b&&channels[i].v==y){end=i;break;}
+            if(!k.q[i].sink)for(int o:edges[i])if(prev[o]<0){prev[o]=i;todo.push_back(o);}
+        }
+        if(end<0){
+            string hint;
+            for(int i:todo)if(!k.q[i].sink&&edges[i].empty())hint+=" "+channels[i].b+" 输入 "+channels[i].id;
+            throw runtime_error(a+" 到 "+b+" 不可达，请检查转换"+hint.substr(0,240));
+        }
+        vector<int> path;
+        for(int i=end;;i=prev[i]){path.push_back(i);if(prev[i]==i)break;}
+        for(auto it=path.rbegin();it!=path.rend();++it)require(k.hop(*it)==0,"路径过长");
+        if(!programs.empty()){
+            op(0,-2,f,flag,nodes.at(a),nodes.at(b));
+            vector<bool> seen(k.count);
+            for(int i:targets){seen[i]=true;op(0,-3,f,i,-2);}
+            for(size_t j=0;j<targets.size();j++)for(int i:back[targets[j]])if(!seen[i]&&!k.q[i].sink){
+                seen[i]=true;targets.push_back(i);
+                if(!k.nodeOf[i])op(0,-3,f,i,targets[j]);
+            }
+        }
+        auto label=[](string s,int v){return s+" / "+(v<0?"单通道":to_string(v));};
+        plan["flows"].push_back({{"source",label(a,x)+" · Flag "+to_string(flag)},{"destination",label(b,y)},{"args",{0,0,0,packets}}});
+    }
+    J advance(bool single){
+        int batch=single?1:min((cycles+99)/100,max(1,100000/(k.count+k.nr+k.pc+k.nf+1)));
+        for(int i=0;i<batch&&k.tick<cycles;i++)k.step(period,duration);
+        J res={{"flows",J::array()},{"states",J::array()},{"stats",J::array()}};
+        for(int i=-1;i<k.count;i++){
+            J row=J::array();for(int j=0;j<(i<0?4:7);j++)row.push_back(k.statValue(i,j));
+            res["stats"].push_back(move(row));
+        }
+        for(int i=0;i<k.nf;i++)res["flows"].push_back({k.flowValue(i,0),k.flowValue(i,1)});
+        for(size_t i=0;i<plan["states"].size();i++)res["states"].push_back(k.stateValue(i));
+        return res;
+    }
+};

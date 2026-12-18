@@ -1,0 +1,30 @@
+import json,sys,urllib.request,urllib.error
+root=sys.argv[1]
+def post(path,**body):
+    req=urllib.request.Request(root+path,json.dumps(body).encode(),{"Content-Type":"application/json"})
+    return json.load(urllib.request.urlopen(req,timeout=12))
+for url in ["/simulator.cpp","/simulator.wasm","/main.cpp","/kernel.hpp","/model.hpp","/.git/config"]:
+    try:urllib.request.urlopen(root+url);raise AssertionError(url)
+    except urllib.error.HTTPError as e:assert e.code==404
+program='state turn = 0;\nif (pkt.flag == 1 && state.turn == 0) return Route("L1", single);\nreturn Route("L2", single);\non_grant if (pkt.flag == 1) state.turn ^= 1;'
+routers=[dict(id=x,kind="endpoint" if x.startswith("E") else "router") for x in ["E0","R0","E1"]]
+links=[dict(id="L0",**{"from":"E0"},to="R0",vc_ids=[0],vc_depths={"0":4})]+[dict(id="L"+str(i),**{"from":"R0"},to="E1",vc_ids=[],flow_control="ready_valid") for i in (1,2)]
+m=dict(routers=routers,links=links)
+routers[0]["traffic"]=[dict(destination="E1",source_vc=0,destination_vc=None,pattern="periodic",pace=2,burst=1,packets=5,length=2,flag=1)]
+routers[1]["program"]=program
+post("/check",model=m,id="R0",program=program)
+try:post("/check",model=m,id="R0",program='return Route("L0", 0);');raise AssertionError()
+except urllib.error.HTTPError as e:assert e.code==400
+a,b=[post("/run",model=m,settings=[80,1,0],source="@traffic",single=True) for _ in range(2)]
+assert a["session"]!=b["session"]
+for i in range(79):a=post("/run",session=a["session"])
+assert post("/run",session=b["session"])["stats"][0][0]==2
+post("/close",session=b["session"])
+print(a)
+assert a["states"]==[1] and a["flows"]==[[5,5]] and [r[2] for r in a["stats"][1:]]==[10,6,4]
+routers[1].pop("program")
+routers[1]["vc_mappings"]=[dict(from_link="L0",in_vc=0,to_link="L1",out_vc=None)]
+a=post("/run",model=m,settings=[12,2,6],source="")
+for i in range(11):a=post("/run",session=a["session"])
+assert a["stats"][0]==[12,3,3,5]
+print("Passed")
