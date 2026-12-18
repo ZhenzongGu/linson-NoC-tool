@@ -26,5 +26,15 @@ routers[1].pop("program")
 routers[1]["vc_mappings"]=[dict(from_link="L0",in_vc=0,to_link="L1",out_vc=None)]
 a=post("/run",model=m,settings=[12,2,6],source="")
 for i in range(11):a=post("/run",session=a["session"])
-assert a["stats"][0]==[12,3,3,5]
+assert a["stats"][0]==[12,3,3,0]
+routers[0]["traffic"][0].update(packets=200,length=1)
+a=post("/run",model=m,settings=[1000,2,0],source="@traffic")
+for i in range(99):a=post("/run",session=a["session"])
+print(a["stats"][0])
+assert a["stats"][0]==[1000,200,200,0]
+routers[1]["vc_mappings"]=[]
+a=post("/run",model=m,settings=[20,1,1],source="")
+for i in range(19):a=post("/run",session=a["session"])
+print(a["stats"][0])
+assert a["stats"][0]==[20,1,0,19]
 print("Passed")

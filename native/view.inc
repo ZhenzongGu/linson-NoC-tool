@@ -52,7 +52,7 @@
   function show(){
     $("route-state").textContent=plan.states.map((s,i)=>s+" = "+sim.stateValue(i)).join("  ·  ");
     const v=sim.statValue,t=v(-1,0),sent=v(-1,1),done=v(-1,2),idle=v(-1,3);
-    $("sim-stats").textContent="周期 "+t+" / "+settings[0]+"　注入 "+sent+"　送达 "+done+"　在途 "+(sent-done)+"　连续无进展 "+idle;
+    $("sim-stats").textContent="周期 "+t+" / "+settings[0]+"　注入 "+sent+" Flit　送达 "+done+" Flit　在途 "+(sent-done)+" Flit　连续无进展 "+idle+" 周期";
     const rows=document.createDocumentFragment();blockedLinks.clear();
     plan.queues.forEach((q,i)=>{
       const row=document.createElement("tr");
@@ -69,7 +69,6 @@
         const row=$("packet-data").insertRow();
         for(const value of [f.source,f.destination,f.args[3],sim.flowValue(i,0),sim.flowValue(i,1)])row.insertCell().textContent=value;
       });
-      $("sim-stats").textContent+="（Flit）";
       if(t>=settings[0]&&plan.flows.some((f,i)=>sim.flowValue(i,1)<f.args[3]))plan.warnings.push("尚有数据包未送达，请检查阻塞或增加仿真周期");
     }
     report([...plan.warnings,...(sent>done&&idle>=16?["连续 16 周期以上无传输，可能死锁，请检查红色链路和未配置的转换"]:[])].join("；")||"红色表示上一周期有输入未能释放");

@@ -179,7 +179,8 @@ void step(int period,int limit) {
     }
     }
     // Commit simultaneously. Each transfer consumes exactly one upstream flit.
-    idle++;
+    // Only outstanding flits can stall. Empty cycles include normal injection gaps.
+    idle = injected > delivered ? idle + 1 : 0;
     for(int i=0;i<count;i++){
         auto &a=q[i];
         a.stalled=a.used && !a.taken;
