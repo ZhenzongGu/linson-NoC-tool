@@ -11,7 +11,7 @@ timeout=${NOC_TIMEOUT:-1200}
 action=start
 if [[ $# -gt 0 && $1 != -* ]]; then action=$1; shift; fi
 usage(){
-  echo "Usage: ./start.sh [start|stop|status|restart|foreground] [--bind IP] [--port 8765] [--threads 4] [--max-sessions 64] [--timeout 1200]"
+  echo "Usage: ./noc-tool.sh [start|stop|status|restart|foreground] [--bind IP] [--port 8765] [--threads 4] [--max-sessions 64] [--timeout 1200]"
 }
 while (($#)); do
   case $1 in -h|--help) usage; exit 0;; esac
