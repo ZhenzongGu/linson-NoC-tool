@@ -31,6 +31,11 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 #program{width:min(780px,96vw)}#program-text{width:100%;padding:1rem;background:#10283b;color:#e2f7fe;line-height:1.6;white-space:pre;resize:vertical;border-radius:8px}
 #route-state{color:#125c53;font-family:monospace}#route-state:empty{display:none}
 #program-error{color:#a92e1f}
+.node[data-load]{padding:1px 3px;font-size:14px;line-height:16px;border-color:var(--load);box-shadow:inset 0 -3px var(--load)}
+.node[data-load]::after{content:attr(data-load);display:block;font:600 11px/13px system-ui;font-variant-numeric:tabular-nums}
+#load-info{font-size:.86rem;line-height:1.7;overflow-wrap:anywhere}
+#load-info strong{display:block}
+#router-load meter{width:5rem;margin-right:.6rem}
 </style>
 </head>
 <body>
@@ -50,6 +55,9 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <button id="sim-run" class="primary">运行</button><button id="sim-step">单步</button><button id="sim-reset">重置</button>
 </div>
 <strong id="sim-stats"></strong><output id="route-state"></output><p id="sim-status" role="status" class="hint"></p>
+<section id="load-panel" hidden><h2>路由器负载</h2>
+<p class="hint">节点百分比为当前输入缓冲占用率。低于 50% 为绿色，达到 50% 为橙色，达到 80% 为红色。选中节点查看输入明细。</p>
+<div class="mapping-records"><table><thead><tr><th>路由器</th><th>输入缓冲占用率</th><th>占用 / 深度</th><th>阻塞通道数</th><th>累计发送 Flit</th><th>平均输出利用率</th></tr></thead><tbody id="router-load"></tbody></table></div></section>
 <div id="packet-panel" class="mapping-records" hidden><table><thead><tr><th>源端点 / VC</th><th>目的端点 / VC</th><th>目标包数</th><th>已注入包</th><th>已送达包</th></tr></thead><tbody id="packet-data"></tbody></table></div>
 <div class="mapping-records"><table><thead><tr><th>物理链路</th><th>VC</th><th>占用 / 深度</th><th>Credit 或 Ready</th><th>传输量</th><th>阻塞周期</th></tr></thead><tbody id="sim-data"></tbody></table></div>
 </section>
@@ -575,6 +583,7 @@ function render(){
   renderDetails();
 }
 function renderDetails(){
+  window.dispatchEvent(new Event("node-selection"));
   const router=routerAt(selected);
   $("details").hidden=!router;$("empty").hidden=!!router;$("remove").disabled=!router;
   $("router-title").textContent=router?nodeKind(router)+" "+router.id:"节点";

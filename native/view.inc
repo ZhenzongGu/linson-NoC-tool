@@ -2,11 +2,58 @@
   let sim,plan,timer,revision=0,settings;
   const fields=["sim-source","sim-cycles","sim-period","sim-duration"];
   const report=s=>$("sim-status").textContent=s;
+  const info=document.createElement("div");
+  info.id="load-info";$("details").prepend(info);
+  let loads=new Map();
+  function paintLoad(){
+    const focus=loads.get(selected);
+    info.hidden=!focus;info.replaceChildren();
+    if(focus){
+      const title=document.createElement("strong");
+      title.textContent="输入缓冲 "+focus.label+" · "+focus.used+" / "+focus.cap+" Flit";
+      info.append(title);
+      for(const text of focus.items){
+        const item=document.createElement("div");item.textContent=text;info.append(item);
+      }
+    }
+    for(const el of $("nodes").children){
+      const a=loads.get(el.dataset.router);
+      if(!a){delete el.dataset.load;continue;}
+      el.dataset.load=a.label;
+      el.style.setProperty("--load",!a.cap?"#879ab1":a.ratio>=.8?"#c83528":a.ratio>=.5?"#d97706":"#27aa81");
+    }
+  }
+  window.addEventListener("node-selection",paintLoad);
+  function updateLoad(v,t){
+    loads=new Map(model.routers.filter(n=>n.kind==="router").map(n=>[n.id,{used:0,cap:0,blocked:0,sent:0,ports:new Set(),items:[]}]));
+    plan.queues.forEach((q,i)=>{
+      const link=byId(q.link),a=loads.get(link.to),b=loads.get(link.from);
+      if(a){
+        a.used+=v(i,0);a.cap+=q.cap;a.blocked+=v(i,5);
+        a.items.push(link.id+" / "+(q.vc===null?"单通道":"VC "+q.vc)+"　"+v(i,0)+" / "+q.cap+(v(i,5)?" · 阻塞":""));
+      }
+      if(b){b.ports.add(link.id);b.sent+=v(i,2);}
+    });
+    const list=$("router-load");list.replaceChildren();
+    for(const [id,a] of loads){
+      a.ratio=a.cap?a.used/a.cap:0;
+      a.label=a.cap?Math.floor(a.ratio*100)+"%":"—";
+      const row=list.insertRow();row.insertCell().textContent=id;
+      const cell=row.insertCell();
+      if(a.cap){
+        const meter=document.createElement("meter");meter.low=.5;meter.high=.8;meter.optimum=0;meter.value=a.ratio;cell.append(meter);
+      }
+      cell.append(a.label);
+      for(const text of [a.cap?a.used+" / "+a.cap:"—",a.blocked,a.sent,a.ports.size&&t?(100*a.sent/t/a.ports.size).toFixed(1)+"%":"—"])row.insertCell().textContent=text;
+    }
+    $("load-panel").hidden=!loads.size;paintLoad();
+  }
   function pause(){
     clearTimeout(timer);timer=null;
     $("sim-run").textContent="运行";
   }
   function reset(){
+    loads.clear();$("load-panel").hidden=true;paintLoad();
     $("route-state").textContent="";
     if(sim)request("/close",{session:sim.id}).catch(()=>{});
     pause();revision++;sim=null;blockedLinks.clear();drawWires();
@@ -56,13 +103,13 @@
     const rows=document.createDocumentFragment();blockedLinks.clear();
     plan.queues.forEach((q,i)=>{
       const row=document.createElement("tr");
-      if(v(i,5)){blockedLinks.add(q.link.id);row.className="stalled";}
+      if(v(i,5)){blockedLinks.add(q.link);row.className="stalled";}
       for(const value of [linkLabel(byId(q.link)),q.vc??"单通道",v(i,0)+" / "+q.cap,q.ready?(v(i,6)?"Ready":"等待"):v(i,1),v(i,2),v(i,4)]){
         row.insertCell().textContent=value;
       }
       rows.append(row);
     });
-    $("sim-data").replaceChildren(rows);drawWires();
+    $("sim-data").replaceChildren(rows);updateLoad(v,t);drawWires();
     if(plan.flows.length){
       $("packet-panel").hidden=false;$("packet-data").replaceChildren();
       plan.flows.forEach((f,i)=>{
