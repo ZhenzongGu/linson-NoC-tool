@@ -75,7 +75,7 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 <div class="bar"><h2 id="mapping-title">VC 转换</h2><form method="dialog"><button>关闭</button></form></div>
 <div class="side mapping-form">
 <p class="hint" id="rule-help">多个输入映射到同一输出表示合并，同一输入映射到多个输出表示拆分。</p>
-<label class="field" id="direction-field" hidden>依赖方向<select id="direction"><option value="input_waits_output">输入等待输出</option><option value="output_waits_input">输出等待输入</option></select></label>
+<label class="field" id="direction-field" hidden>依赖方向<select id="direction"><option value="none">无依赖</option><option value="input_waits_output">输入等待输出</option><option value="output_waits_input">输出等待输入</option></select></label>
 <div class="cols"><label class="field">输入链路<select id="mapping-in"></select></label><label class="field">输出链路<select id="mapping-out"></select></label></div>
 <div class="cols"><label class="field">输入 VC<select id="mapping-in-vc"></select></label><label class="field">输出 VC<select id="mapping-out-vc"></select></label></div>
 <button id="mapping-add" class="primary">添加转换</button>
@@ -596,12 +596,32 @@ function renderDetails(){
 }
 let mappingRouter, editingLink, ruleField, ruleName;
 const mappingHelp=$("rule-help").textContent;
-const dependencyHelp=()=>{
+function displayDirection(value){
+  const select=$("direction");
+  select.value=select.dataset.previous=value;
+  const none=ruleField==="dependencies"&&value==="none";
+  for(const id of ["mapping-in","mapping-in-vc"])$(id).closest(".cols").hidden=none;
+  $("mapping-add").hidden=$("mapping-status").hidden=$("mapping-list").closest(".mapping-records").hidden=none;
+  if(ruleField!=="dependencies")return;
+  if(none){
+    $("rule-help").textContent="输入和输出相互独立。端点可以只发送、只接收，或独立收发。";
+    return;
+  }
   $("rule-help").textContent=$("direction").value==="input_waits_output"
     ?"输入等待输出：输出通道可用后，端点才能接收或释放该输入。"
     :"输出等待输入：收到指定输入后，端点才能产生该输出。";
 };
-$("direction").onchange=dependencyHelp;
+$("direction").onchange=()=>{
+  const select=$("direction"),count=mappingRouter.dependencies?.length||0;
+  if(select.value==="none"&&count){
+    if(!confirm("切换为无依赖将移除 "+mappingRouter.id+" 的全部 "+count+" 条依赖，确定继续？")){
+      select.value=select.dataset.previous;return;
+    }
+    mappingRouter.dependencies=[];persist();drawMappings();
+  }
+  $("mapping-status").textContent=$("mapping-status").dataset.hint;
+  displayDirection(select.value);
+};
 const dependencyButton=document.createElement("button");
 dependencyButton.id="edit-dependencies";
 dependencyButton.textContent="编辑输入输出依赖";
@@ -645,7 +665,9 @@ function drawMappings(){
     }
     const remove=document.createElement("button");remove.textContent="移除";
     remove.setAttribute("aria-label","移除 "+input.id+" 与 "+output.id+" 的"+ruleName);
-    remove.onclick=()=>{mappingRouter[ruleField]=mappingRouter[ruleField].filter(item=>item!==rule);persist();drawMappings();$("mapping-status").textContent="已移除"+ruleName;};
+    remove.onclick=()=>{mappingRouter[ruleField]=mappingRouter[ruleField].filter(item=>item!==rule);persist();drawMappings();$("mapping-status").textContent="已移除"+ruleName;
+      if(dependency&&!mappingRouter.dependencies.length)displayDirection("none");
+    };
     row.insertCell().append(remove);
   }
   if(!list.children.length){const empty=list.insertRow().insertCell();empty.colSpan=dependency?6:5;empty.className="hint";empty.textContent="暂无"+ruleName;}
@@ -655,8 +677,8 @@ function openMappings(router,dependency=false){
   ruleName=dependency?"依赖":"转换";
   $("direction-field").hidden=$("direction-heading").hidden=!dependency;
   $("mapping-add").textContent="添加"+ruleName;
-  if(dependency)dependencyHelp();
-  else $("rule-help").textContent=mappingHelp+(router.kind==="endpoint"?"":" 单通道 Valid/Ready 输入默认转发到不回到上一节点的单通道输出。手动配置后，该输入仅使用指定转换。");
+  displayDirection(router.dependencies?.[0]?.direction??"none");
+  if(!dependency)$("rule-help").textContent=mappingHelp+(router.kind==="endpoint"?"":" 单通道 Valid/Ready 输入默认转发到不回到上一节点的单通道输出。手动配置后，该输入仅使用指定转换。");
   mappingRouter=router;
   inputs=model.links.filter(link=>link.to===router.id);
   outputs=model.links.filter(link=>link.from===router.id);
@@ -668,11 +690,11 @@ function openMappings(router,dependency=false){
   }
   const legacy=router.legacy_local;
   const hints=[];
-  if(!inputs.length||!outputs.length)hints.push("需要至少一条输入链路和一条输出链路。");
+  if(!inputs.length||!outputs.length)hints.push("添加"+ruleName+"需要至少一条输入链路和一条输出链路。");
   else if(!inputs.some(link=>link.vc_ids.length||isSingleChannel(link))||
           !outputs.some(link=>link.vc_ids.length||isSingleChannel(link)))hints.push("先双击连线配置流控和通道。");
   if(legacy)hints.push("旧版的本地注入配置已随 JSON 保留，请通过实际连线重新配置转换。");
-  $("mapping-status").textContent=hints.join(" ");
+  $("mapping-status").textContent=$("mapping-status").dataset.hint=hints.join(" ");
   updateMappingVCs();drawMappings();
   $("mappings").showModal();
 }
@@ -680,7 +702,7 @@ $("edit-mappings").onclick=()=>openMappings(routerAt(selected));
 $("mapping-in").onchange=$("mapping-out").onchange=updateMappingVCs;
 $("mapping-in-vc").onchange=$("mapping-out-vc").onchange=updateMappingActions;
 $("mapping-add").onclick=()=>{
-  if($("mapping-add").disabled)return;
+  if($("mapping-add").disabled||$("mapping-add").hidden)return;
   const rule={from_link:$("mapping-in").value,in_vc:selectedChannel($("mapping-in-vc")),
     to_link:$("mapping-out").value,out_vc:selectedChannel($("mapping-out-vc"))};
   if(ruleField==="dependencies")rule.direction=$("direction").value;
