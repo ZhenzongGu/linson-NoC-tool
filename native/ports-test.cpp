@@ -21,7 +21,8 @@ int main(){
         }
         if(setup==3)k.full[2]=true; // first VC blocked by shared Ready
         k.step(1,0);
-        assert(k.q[0].received+k.q[1].received==(setup==1?2:1));
+        assert(k.q[0].received+k.q[1].received==(setup<2?2:1));
+        if(setup<2)assert(k.q[2].sent==1&&k.q[3].sent==1);
         if(setup==3)assert(k.q[1].received==1);
         k.step(1,0);
         assert(k.q[0].received+k.q[1].received==2);

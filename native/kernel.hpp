@@ -112,14 +112,13 @@ int relation(int i,int o,int kind) {
     if(kind==2) q[o].response=true;
     return 0;
 }
-// A physical input has one read port shared by all its VCs.
-// The write port is independent, so enqueue and dequeue may overlap.
-bool readBusy[Links];
-void consume(Queue& a){readBusy[a.link]=true;a.taken=true;}
+// Router VCs read independently. Endpoint ejection keeps one read per link.
+bool ejected[Links];
+void consume(Queue& a){if(a.sink)ejected[a.link]=true;a.taken=true;}
 void step(int period,int limit) {
     for(int i=0;i<count;i++){
         auto &a=q[i];
-        readBusy[a.link]=busy[a.link]=false;
+        ejected[a.link]=busy[a.link]=false;
         a.taken=a.pushed=a.gated=false;
     }
     // Evaluate against start-of-cycle space. Returned credits become usable next tick.
@@ -131,7 +130,7 @@ void step(int period,int limit) {
         for(int j=0;j<count;j++){
             int i=(tick+j)%count;
             auto &a=q[i];
-            if(!a.used || a.gated || readBusy[a.link])continue;
+            if(!a.used || a.gated || (a.sink&&ejected[a.link]))continue;
             int pos=front(i);
             auto &f=flows[owner[pos]];
             if(programmed){
@@ -172,12 +171,12 @@ void step(int period,int limit) {
     for(int j=0;j<nr;j++){
         auto r=rules[(tick+j)%nr];
         auto &a=q[r.in];
-        if(r.kind!=1 && a.used && !readBusy[a.link] && !a.gated && grant(r.out)) consume(a);
+        if(r.kind!=1 && a.used && !a.taken && !a.gated && grant(r.out)) a.taken=true;
     }
     for(int j=0;j<count;j++){
         int i=((period>0?tick/period:tick)+j)%count;
         auto &a=q[i];
-        if(a.used && a.sink && !a.routed && !a.gated && !readBusy[a.link]) { consume(a); delivered++; }
+        if(a.used && a.sink && !a.routed && !a.gated && !ejected[a.link]) { consume(a); delivered++; }
         if(period>0 && tick%period==0 && a.source && !a.response &&
            (!limit || tick<limit) && grant(i)) injected++;
     }
