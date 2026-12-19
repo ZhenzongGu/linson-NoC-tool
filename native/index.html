@@ -334,6 +334,7 @@ function validate(model){
     links.set(link.id,link);
   }
   for(const router of model.routers){
+    syncArchitecturePorts(router,links);
     if(router.dependencies!==undefined){
       if(router.kind!=="endpoint"||!Array.isArray(router.dependencies))throw Error("依赖关系必须是端点上的数组");
       const seen=new Set();
@@ -428,11 +429,43 @@ function addLink(model, source, target) {
 function removeLink(link){
   model.links=model.links.filter(item=>item!==link);
 }
+function syncArchitecturePorts(router,links){
+  const graph=router.architecture;
+  if(!graph)return;
+  const {parts,wires}=graph,invalid=new Set();
+  parts.forEach((p,i)=>{
+    if(p.type!=="Input"&&p.type!=="Output")return;
+    const link=links.get(p.link);
+    if(!link||(p.type==="Input"?link.to:link.from)!==router.id||!hasChannel(link,p.vc))invalid.add(i);
+  });
+  if(!invalid.size)return;
+  // Drop only branches cut off by the lost pins, keeping unrelated unfinished drafts.
+  function paths(skip){
+    function reach(type,a,b){
+      const seen=new Set();
+      parts.forEach((p,i)=>{if(p.type===type&&!skip.has(i))seen.add(i);});
+      for(let last=-1;last!==seen.size;){
+        last=seen.size;
+        for(const w of wires)if(seen.has(w[a])&&!skip.has(w[b]))seen.add(w[b]);
+      }
+      return seen;
+    }
+    const inputs=reach("Input",0,1),outputs=reach("Output",1,0);
+    return new Set([...inputs].filter(i=>outputs.has(i)));
+  }
+  const before=paths(new Set()),after=paths(invalid),index=new Map();
+  graph.parts=parts.filter((p,i)=>{
+    if(invalid.has(i)||(before.has(i)&&!after.has(i)))return false;
+    index.set(i,index.size);return true;
+  });
+  graph.wires=wires.filter(([a,b])=>index.has(a)&&index.has(b)).map(([a,b])=>[index.get(a),index.get(b)]);
+}
 function pruneMappings(model){
   const links=new Map(model.links.map(link=>[link.id,link]));
   for(const n of model.routers)if(n.traffic)n.traffic=n.traffic.filter(t=>validEndpointFlow(n,t,model));
   let removed=0;
   for(const router of model.routers){
+    syncArchitecturePorts(router,links);
     for(const field of ["vc_mappings","dependencies"]){
       if(!router[field])continue;
       const valid=router[field].filter(rule=>validMapping(router,rule,links));

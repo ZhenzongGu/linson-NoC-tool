@@ -158,7 +158,7 @@ struct Run {
     vector<pair<int,int>> internalEdges;
     void architecture(string id,const J& graph){
         const auto &parts=graph.at("parts"),&wires=graph.at("wires");
-        require(!endpoints.count(id)&&parts.is_array()&&parts.size()>=2&&parts.size()<=64&&wires.is_array()&&wires.size()<=256,"内部组件须为 2–64 个，连线最多 256 条");
+        require(!endpoints.count(id)&&parts.is_array()&&parts.size()<=64&&wires.is_array()&&wires.size()<=256,"内部组件最多 64 个，连线最多 256 条");
         custom.insert(id);
         int size=parts.size();
         vector<vector<int>> in(size),out(size);
@@ -190,8 +190,8 @@ struct Run {
         for(int i=0;i<size;i++){
             bool merge=type[i]=="MUX"||type[i]=="Arbiter";
             string reason=id+" 组件 #"+to_string(i+1)+" "+type[i]+" 的输入或输出数量不正确";
-            require(merge?in[i].size()>=2:in[i].size()==size_t(type[i]!="Input"),reason);
-            require(type[i]=="DEMUX"?out[i].size()>=2:out[i].size()==size_t(type[i]!="Output"),reason);
+            require(merge?!in[i].empty():in[i].size()==size_t(type[i]!="Input"),reason);
+            require(type[i]=="DEMUX"?!out[i].empty():out[i].size()==size_t(type[i]!="Output"),reason);
             if(!degree[i])order.push_back(i);
         }
         for(size_t j=0;j<order.size();j++)for(int b:out[order[j]])if(!--degree[b])order.push_back(b);
@@ -243,7 +243,10 @@ struct Run {
         }
         bool preview=check&&req.contains("preview");
         if(check&&!preview){
-            if(req.contains("graph"))architecture(req.at("id"),req.at("graph"));
+            if(req.contains("graph")){
+                require(req.at("graph").at("parts").size()>=2,"请先连接输入和输出");
+                architecture(req.at("id"),req.at("graph"));
+            }
             else if(!req.contains("checkReceive"))compile(req.at("id"),req.at("program"));
             return;
         }
