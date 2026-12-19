@@ -42,6 +42,25 @@
  }
  const label=p=>p.link?p.link+" / "+(p.vc??"单通道"):"未绑定";
  function button(parent,s,fn){const b=document.createElement("button");b.textContent=s;b.onclick=fn;parent.append(b);return b;}
+ const fixed=p=>p.type==="Input"||p.type==="Output";
+ function subset(graph,keep){
+   const map=new Map(),parts=[];
+   graph.parts.forEach((p,i)=>{if(keep(p,i)){map.set(i,parts.length);parts.push(p);}});
+   return {enabled:graph.enabled,parts,wires:graph.wires.filter(([a,b])=>map.has(a)&&map.has(b)).map(([a,b])=>[map.get(a),map.get(b)])};
+ }
+ function populate(old){
+   const parts=[],indices=new Map(),remap=new Map();
+   const key=p=>JSON.stringify([p.type,p.link,p.vc]);
+   for(const type of ["Input","Output"])channels(type).forEach((v,i)=>{
+     const p={type,...v,x:type==="Input"?12:656,y:32+i*80};
+     indices.set(key(p),parts.length);parts.push(p);
+   });
+   old.parts.forEach((p,i)=>{
+     if(!fixed(p)){remap.set(i,parts.length);parts.push(p);}
+     else if(indices.has(key(p)))remap.set(i,indices.get(key(p)));
+   });
+   g={enabled:old.enabled,parts,wires:old.wires.filter(([a,b])=>remap.has(a)&&remap.has(b)).map(([a,b])=>[remap.get(a),remap.get(b)])};
+ }
  function lines(){
    const svg=paper.querySelector("svg");svg.querySelectorAll("path.edge").forEach(e=>e.remove());
    for(const [a,b] of g.wires){
@@ -53,10 +72,16 @@
  }
  function draw(){
    paper.innerHTML='<svg width="1480" height="900"><defs><marker id="arch-arrow" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#12675b"/></marker></defs></svg>';
+   const right=Math.max(656,...g.parts.filter(p=>!fixed(p)).map(p=>p.x+132));
+   for(const p of g.parts)if(p.type==="Output")p.x=right;
+   const height=g.parts.reduce((h,p)=>Math.max(h,p.y+80),900);
+   paper.style.height=height+"px";paper.style.width=Math.max(900,right+128)+"px";
+   const svg=paper.querySelector("svg");svg.setAttribute("height",height);svg.setAttribute("width","100%");
    lines();props.replaceChildren();
    g.parts.forEach((p,i)=>{
      const b=button(paper,name(i),()=>{
        if(moved)return;
+       if(from>=0&&p.type==="Input"&&from!==i)return msg("输入端口只能作为连线起点。");
        if(from>=0&&from!==i&&!g.wires.some(w=>w[0]===from&&w[1]===i)){g.wires.push([from,i]);mode.value="custom";}
        pick=i;from=-1;draw();
      });
@@ -64,19 +89,22 @@
      const small=document.createElement("small");small.textContent=types.indexOf(p.type)<2?label(p):p.type==="FIFO"?"深度 "+p.depth:({Register:"1 Flit",DEMUX:"目的选路",MUX:"固定优先",Arbiter:"轮询"})[p.type];b.append(small);
      const place=()=>{b.style.left=p.x+"px";b.style.top=p.y+"px";};place();
      let d,moved=false;
+     if(fixed(p)){
+       b.style.cursor="pointer";b.style.borderStyle="dashed";
+       b.title=label(p)+" · 外部通道，固定不可编辑";
+       return;
+     }
      b.onpointerdown=e=>{moved=false;d=[e.clientX-p.x,e.clientY-p.y];b.setPointerCapture(e.pointerId);};
      b.onpointermove=e=>{if(!d||(!moved&&Math.hypot(e.clientX-d[0]-p.x,e.clientY-d[1]-p.y)<4))return;
-       moved=true;p.x=Math.min(1360,Math.max(4,e.clientX-d[0]));p.y=Math.min(835,Math.max(4,e.clientY-d[1]));place();lines();};
+       moved=true;p.x=Math.min(right-132,Math.max(140,e.clientX-d[0]));p.y=Math.min(height-65,Math.max(4,e.clientY-d[1]));place();lines();};
      b.onlostpointercapture=()=>d=null;
    });
    msg(from>=0?"点击目标组件完成连接。":"拖动组件布局，选中后点击「从这里连线」。自定义模式使用定向端点流量，替代该节点的路由程序及转换表。");
-   const p=g.parts[pick];if(!p){props.textContent="选择组件编辑属性。两个模板使用第一条输入通道及最多 10 条输出通道。";return;}
+   const p=g.parts[pick];if(!p){props.textContent="左右两侧为固定输入和输出。请在外部链路配置 VC，未接线的端口不转发。两个模板使用第一条输入通道及最多 10 条输出通道。";return;}
    const title=document.createElement("b");title.textContent=name(pick);props.append(title);
    const hint=document.createElement("p");hint.className="hint";hint.textContent=help[types.indexOf(p.type)];props.append(hint);
-   if(["Input","Output"].includes(p.type)){
-     const s=document.createElement("select"),list=channels(p.type);s.add(new Option("选择通道",""));
-     list.forEach((v,i)=>s.add(new Option(label(v),i)));s.selectedIndex=1+list.findIndex(v=>v.link===p.link&&v.vc===p.vc);
-     s.onchange=()=>{if(s.value!=="")Object.assign(p,list[s.value]);else delete p.link;draw();};props.append(s);
+   if(fixed(p)){
+     hint.textContent="固定端口 · "+label(p)+"。由外部链路和 VC 自动生成，仅可连接或断线。";
    }
    if(p.type==="FIFO"){
      const input=document.createElement("input");input.type="number";input.min=1;input.max=4096;input.value=p.depth;
@@ -84,21 +112,20 @@
    }
    if(p.type!=="Output")button(props,from<0?"从这里连线":"取消连线",()=>{from=from<0?pick:-1;draw();});
    for(const w of g.wires)if(w.includes(pick))button(props,"断开 #"+(w[0]+1)+" → #"+(w[1]+1),()=>{g.wires=g.wires.filter(v=>v!==w);draw();});
-   button(props,"删除组件",()=>{g.parts.splice(pick,1);g.wires=g.wires.filter(w=>!w.includes(pick)).map(w=>w.map(i=>i>pick?i-1:i));pick=from=-1;draw();}).className="danger";
+   if(!fixed(p))button(props,"删除组件",()=>{g.parts.splice(pick,1);g.wires=g.wires.filter(w=>!w.includes(pick)).map(w=>w.map(i=>i>pick?i-1:i));pick=from=-1;draw();}).className="danger";
  }
  function add(type,x,y,port){
    const i=g.parts.length;g.parts.push({type,x,y,depth:4,...port});return i;
  }
- for(const type of types)button($("arch-palette"),type,()=>{
-   if(g.parts.length>=64)return msg("每个节点最多 64 个组件");
-   const i=g.parts.length;
-   const port=channels(type).find(v=>!g.parts.some(p=>p.type===type&&p.link===v.link&&p.vc===v.vc));
-   pick=add(type,24+i%5*144,24+Math.floor(i/5)*66,types.indexOf(type)<2?port:null);
+ for(const type of types.slice(2))button($("arch-palette"),type,()=>{
+   const i=g.parts.filter(p=>!fixed(p)).length;
+   if(i>=64)return msg("每个节点最多 64 个已使用组件");
+   pick=add(type,156+i%3*152,24+Math.floor(i/3)*70);
    from=-1;mode.value="custom";draw();paper.querySelector(".picked").scrollIntoView({block:"nearest",inline:"nearest"});
  });
  function clear(){
-   if(g.parts.length&&!confirm("替换当前内部结构草稿？"))return false;
-   g={parts:[],wires:[]};pick=from=-1;mode.value="custom";draw();return true;
+   if((g.wires.length||g.parts.some(p=>!fixed(p)))&&!confirm("替换内部组件和连线？固定端口将保留。"))return false;
+   populate({parts:[],wires:[]});pick=from=-1;mode.value="custom";draw();return true;
  }
  $("arch-clear").onclick=clear;
  for(const before of [true,false])$(before?"arch-before":"arch-after").onclick=()=>{
@@ -106,21 +133,23 @@
    if(!ins.length||outs.length<2)return msg("模板需要至少一个输入通道和两个输出通道，请先配置链路。");
    if(!clear())return;
    const y=32+(outs.length-1)*40;
-   let prev=add("Input",16,y,ins[0]);
+   let prev=0;
    const chain=(i,type,x,y,v)=>{const j=add(type,x,y,v);g.wires.push([i,j]);return j;};
    if(before)prev=chain(prev,"FIFO",176,y);
    const split=chain(prev,"DEMUX",before?336:176,y);
-   outs.forEach((v,i)=>{const h=32+i*80;chain(before?split:chain(split,"FIFO",336,h),"Output",496,h,v);});
+   outs.forEach((v,i)=>{const h=32+i*80;g.wires.push([before?split:chain(split,"FIFO",336,h),ins.length+i]);});
    pick=0;draw();paper.parentElement.scrollTo(0,0);
  };
  entry.onclick=()=>{
-   node=routerAt(selected);g=JSON.parse(JSON.stringify(node.architecture||{parts:[],wires:[]}));
+   node=routerAt(selected);populate(JSON.parse(JSON.stringify(node.architecture||{parts:[],wires:[]})));
    mode.value=g.enabled?"custom":"default";pick=from=-1;$("arch-title").textContent=node.id+" 内部结构";draw();dialog.showModal();
  };
  $("arch-cancel").onclick=()=>dialog.close();
  $("arch-save").onclick=async()=>{
    g.enabled=mode.value==="custom";
-   const target=node,copy=JSON.parse(JSON.stringify(g));
+   const used=new Set(g.wires.flat());
+   const target=node,copy=JSON.parse(JSON.stringify(subset(g,(p,i)=>!fixed(p)||used.has(i))));
+   if(copy.parts.length>64)return msg("已接线端口与内部组件合计不能超过 64 个");
    try{
      if(copy.enabled)await request("/check",{model,id:target.id,graph:copy});
      if(node!==target||!dialog.open)return;
