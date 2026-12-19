@@ -113,6 +113,32 @@ struct Run {
           require(programs.count(id),"需要 return Route");
         }catch(exception& e){throw runtime_error(id+" 第 "+to_string(line)+" 行："+e.what());}
     }
+    void receiver(int index,J& cfg){
+        static const map<string,int> modes={{"always",0},{"periodic",1},{"random",2},{"burst",3},{"block",4},{"program",5}};
+        auto &p=k.rx[index];
+        p.mode=modes.at(cfg.at("mode").get<string>());
+        if(p.mode==1||p.mode==3)p.param=num(cfg.at("value"),1);
+        if(p.mode==2)p.param=num(cfg.at("value"),0,100);
+        if(p.mode==3)p.pause=num(cfg.at("pause"),1);
+        if(p.mode!=5)return;
+        string code=cfg.at("code");require(code.size()<=4096,"接收程序过长");
+        static const regex syntax(R"(^(?:if\(input\.vc==(single|[0-9]{1,5})\))?return(true|false|cycle%([0-9]{1,7})==([0-9]{1,7}));?$)");
+        istringstream lines(code);string line;int row=0;
+        while(getline(lines,line)){
+            ++row;line=line.substr(0,line.find("//"));
+            line.erase(remove_if(line.begin(),line.end(),[](unsigned char c){return isspace(c);}),line.end());
+            if(line.empty())continue;
+            smatch m;
+            require(regex_match(line,m,syntax),"接收程序第 "+to_string(row)+" 行语法错误");
+            require(p.n<64,"最多 64 条接收规则");
+            int v=!m[1].matched?-2:m[1]=="single"?-1:stoi(m[1]);
+            int period=m[3].matched?stoi(m[3]):m[2]=="true"?1:0;
+            int phase=m[4].matched?stoi(m[4]):0;
+            require(v<=65535&&period<=1000000&&(m[2]=="false"||phase<period),"请检查 VC、周期和余数");
+            p.rules[p.n++]={v,period,phase};
+        }
+        require(p.n>0,"请填写接收程序");
+    }
     void init(J& req,bool check){
         auto &m=req.at("model"),&ns=m.at("routers"),&ls=m.at("links");
         require(ns.is_array()&&ls.is_array()&&ns.size()<=64&&ls.size()<=512);
@@ -122,12 +148,16 @@ struct Run {
             nodes.emplace(id,nodes.size());
             k.xy[nodes.at(id)][0]=num(n.value("gridX",0),-65535,65535);
             k.xy[nodes.at(id)][1]=num(n.value("gridY",0),-65535,65535);
-            if(n.at("kind")=="endpoint")endpoints.insert(id);
+            if(n.at("kind")=="endpoint"){
+                endpoints.insert(id);
+                if(n.contains("receive"))receiver(nodes.at(id)+1,n.at("receive"));
+            }
         }
         for(auto& l:ls){
             string id=l.at("id"),a=l.at("from"),b=l.at("to");
             require(id.size()<=32&&!links.count(id)&&a!=b&&nodes.count(a)&&nodes.count(b));
             int idx=links.size();links[id]=idx;
+            k.rxPort[idx].policy=nodes.at(b)+1;k.rxPort[idx].seed=12345u+idx;
             bool ready=l.value("flow_control","credit")=="ready_valid";
             auto vs=l.at("vc_ids");require(vs.is_array()&&vs.size()<=64);
             if(ready&&vs.empty())vs.push_back(nullptr);
@@ -137,10 +167,11 @@ struct Run {
                 require(!ids.count({id,val}));
                 int i=k.channel(idx,cap,source.empty()?endpoints.count(a):source==a,endpoints.count(b),ready&&l.value("ready_scope","shared")=="shared");
                 require(i>=0);ids[{id,val}]=i;channels.push_back({id,a,b,val});
+                k.vcOf[i]=val;
                 plan["queues"].push_back({{"link",id},{"vc",v},{"ready",ready},{"cap",cap}});
             }
         }
-        if(check){compile(req.at("id"),req.at("program"));return;}
+        if(check){if(!req.contains("checkReceive"))compile(req.at("id"),req.at("program"));return;}
         cycles=num(req.at("settings").at(0),1);period=num(req.at("settings").at(1),1);duration=num(req.at("settings").at(2));
         edges.resize(k.count);back.resize(k.count);
         auto connect=[&](int i,int j,int kind){
@@ -224,7 +255,7 @@ struct Run {
         for(int i=0;i<batch&&k.tick<cycles;i++)k.step(period,duration);
         J res={{"flows",J::array()},{"states",J::array()},{"stats",J::array()}};
         for(int i=-1;i<k.count;i++){
-            J row=J::array();for(int j=0;j<(i<0?4:7);j++)row.push_back(k.statValue(i,j));
+            J row=J::array();for(int j=0;j<(i<0?4:8);j++)row.push_back(k.statValue(i,j));
             res["stats"].push_back(move(row));
         }
         for(int i=0;i<k.nf;i++)res["flows"].push_back({k.flowValue(i,0),k.flowValue(i,1)});

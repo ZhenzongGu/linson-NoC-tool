@@ -1041,6 +1041,16 @@ render();
 <details><summary>语法与可用变量</summary><p class="hint">可读取 pkt.flag、pkt.src、pkt.dst、pkt.id、pkt.length、input.link、input.vc、cycle、state.变量。节点和链路名加双引号，单通道写 single。支持 credit("L1", 0)、ready("L1", 0)、整数比较、按位 &amp; 和逻辑 &amp;&amp;。状态更新支持 =、+=、^= 和整数常量。</p></details>
 <div id="program-error" role="alert"></div><button id="program-save" class="primary">保存路由程序</button>
 </div></dialog>
+<dialog id="rx"><div class="bar"><h2 id="rx-title"></h2><form method="dialog"><button>取消</button></form></div>
+<div class="side">
+<label class="field">接收策略<select id="rx-mode"><option value="always">持续接收</option><option value="periodic">周期接收</option><option value="random">随机接收</option><option value="burst">突发接收</option><option value="block">停止接收</option><option value="program">自定义程序</option></select></label>
+<p class="hint">每条输入链路独立执行，每周期最多消费 1 个 Flit。暂停消费时，输入缓冲仍可接收数据，直到缓冲满。已有依赖条件仍需满足。</p>
+<label class="field" id="rx-param"><span id="rx-label"></span><input type="number" id="rx-value" required></label>
+<label class="field" id="rx-gap">暂停周期数<input type="number" min="1" max="1000000" id="rx-pause" required></label>
+<div id="rx-script"><textarea id="rx-code" aria-label="接收程序" rows="7" maxlength="4096" style="width:100%;background:#10283b;color:white;padding:12px"></textarea>
+<p class="hint">每行一条，按顺序取第一个匹配结果。可判断 input.vc == 编号或 single，返回 true、false 或 cycle % 周期 == 余数。未匹配时暂停消费。</p></div>
+<p class="hint" id="rx-note"></p><div role="alert" id="rx-error" class="danger"></div>
+<button class="primary" id="rx-save">保存接收策略</button></div></dialog>
 <script src="routing.js"></script>
 <script src="traffic.js"></script>
 <script src="simulation.js"></script>

@@ -45,4 +45,22 @@ a=post("/run",model=m,settings=[20,1,1],source="")
 for i in range(19):a=post("/run",session=a["session"])
 print(a["stats"][0])
 assert a["stats"][0]==[20,1,0,19]
-print("Passed")
+rx=dict(routers=[dict(id="A",kind="endpoint"),dict(id="B",kind="endpoint")],
+        links=[{"id":"L","from":"A","to":"B","vc_ids":[1],"vc_depths":{"1":4}}])
+def receive(cfg,source=""):
+    rx["routers"][1]["receive"]=cfg
+    a=post("/run",model=rx,settings=[12,1,0],source=source)
+    for _ in range(11):a=post("/run",session=a["session"])
+    return a["stats"][0][1:3]
+assert receive(dict(mode="always"))==[12,11]
+assert receive(dict(mode="block"))==[4,0]
+assert receive(dict(mode="periodic",value=3))[1]==3
+assert receive(dict(mode="burst",value=2,pause=3))[1]==5
+assert receive(dict(mode="random",value=0))==[4,0]
+assert receive(dict(mode="random",value=100))==[12,11]
+assert receive(dict(mode="program",code="if (input.vc == 1) return cycle % 5 == 0;\nreturn false;"))[1]==2
+rx["routers"][0]["traffic"]=[dict(destination="B",source_vc=1,destination_vc=1,pattern="periodic",pace=1,burst=1,packets=20,length=1,flag=0)]
+assert receive(dict(mode="block"),"@traffic")==[4,0]
+rx["links"][0]["flow_control"]="ready_valid"
+assert receive(dict(mode="block"),"@traffic")==[4,0]
+print("Receiver checks passed")

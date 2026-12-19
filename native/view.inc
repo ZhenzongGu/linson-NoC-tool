@@ -101,7 +101,9 @@
     const v=sim.statValue,t=v(-1,0),sent=v(-1,1),done=v(-1,2),idle=v(-1,3);
     $("sim-stats").textContent="周期 "+t+" / "+settings[0]+"　注入 "+sent+" Flit　送达 "+done+" Flit　在途 "+(sent-done)+" Flit　连续无进展 "+idle+" 周期";
     const rows=document.createDocumentFragment();blockedLinks.clear();
+    const held=new Set();
     plan.queues.forEach((q,i)=>{
+      if(v(i,7))held.add(byId(q.link).to);
       const row=document.createElement("tr");
       if(v(i,5)){blockedLinks.add(q.link);row.className="stalled";}
       for(const value of [linkLabel(byId(q.link)),q.vc??"单通道",v(i,0)+" / "+q.cap,q.ready?(v(i,6)?"Ready":"等待"):v(i,1),v(i,2),v(i,4)]){
@@ -118,6 +120,6 @@
       });
       if(t>=settings[0]&&plan.flows.some((f,i)=>sim.flowValue(i,1)<f.args[3]))plan.warnings.push("尚有数据包未送达，请检查阻塞或增加仿真周期");
     }
-    report([...plan.warnings,...(sent>done&&idle>=16?["连续 16 周期以上无传输，可能死锁，请检查红色链路和未配置的转换"]:[])].join("；")||"红色表示上一周期有输入未能释放");
+    report([...plan.warnings,...(held.size?["接收策略暂停消费："+[...held].join("、")]:[]),...(sent>done&&idle>=16&&!held.size?["连续 16 周期以上无传输，可能死锁，请检查红色链路和未配置的转换"]:[])].join("；")||"红色表示上一周期有输入未能释放");
     if(t>=settings[0])pause();
   }

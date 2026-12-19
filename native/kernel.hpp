@@ -10,6 +10,35 @@ struct Queue {
 };
 struct Rule { int in,out,kind; }; // 0 forward, 1 input waits, 2 response
 Queue q[Channels];
+struct RxRule {int vc,period,phase;};
+struct RxPolicy {int mode,param,pause,n;RxRule rules[64];};
+RxPolicy rx[65]{};
+struct RxPort {int policy,consumed,resume,sampleTick,draw;unsigned seed;};
+RxPort rxPort[Links]{};
+bool rxHeld[Channels]{};
+bool accepts(int i){
+    auto &port=rxPort[q[i].link];
+    auto &policy=rx[port.policy];
+    switch(policy.mode){
+      case 1:return tick%policy.param==0;
+      case 2:
+        if(port.sampleTick!=tick+1){
+            port.sampleTick=tick+1;
+            port.seed=1664525u*port.seed+1013904223u;
+            port.draw=int((port.seed>>8)%100);
+        }
+        return port.draw<policy.param;
+      case 3:return tick>=port.resume;
+      case 4:return false;
+      case 5:
+        for(int j=0;j<policy.n;j++){
+            const auto& r=policy.rules[j];
+            if(r.vc==-2||r.vc==vcOf[i])return r.period>0&&tick%r.period==r.phase;
+        }
+        return false;
+      default:return true;
+    }
+}
 // Directed traffic carries a route cursor in each occupied FIFO slot.
 static constexpr int MaxFlows=4096, MaxHops=262144, MaxSlots=1048576;
 struct Flow {int start, end, mode, interval, burst, target, sent, done, length, next; unsigned seed;};
@@ -118,12 +147,23 @@ int relation(int i,int o,int kind) {
 }
 // Router VCs read independently. Endpoint ejection keeps one read per link.
 bool ejected[Links];
-void consume(Queue& a){if(a.sink)ejected[a.link]=true;a.taken=true;}
+void consume(Queue& a){
+    if(a.sink){
+        ejected[a.link]=true;
+        auto &port=rxPort[a.link];
+        auto &policy=rx[port.policy];
+        if(policy.mode==3 && ++port.consumed==policy.param){
+            port.consumed=0;port.resume=tick+1+policy.pause;
+        }
+    }
+    a.taken=true;
+}
 void step(int period,int limit) {
     for(int i=0;i<count;i++){
         auto &a=q[i];
         ejected[a.link]=busy[a.link]=false;
-        a.taken=a.pushed=a.gated=false;
+        a.taken=a.pushed=false;
+        a.gated=rxHeld[i]=a.sink&&a.used&&!accepts(i);
     }
     // Evaluate against start-of-cycle space. Returned credits become usable next tick.
     for(int j=0;j<nr;j++){
@@ -175,7 +215,7 @@ void step(int period,int limit) {
     for(int j=0;j<nr;j++){
         auto r=rules[(tick+j)%nr];
         auto &a=q[r.in];
-        if(r.kind!=1 && a.used && !a.taken && !a.gated && grant(r.out)) a.taken=true;
+        if(r.kind!=1 && a.used && !a.taken && !a.gated && !(a.sink&&ejected[a.link]) && grant(r.out)) consume(a);
     }
     for(int j=0;j<count;j++){
         int i=((period>0?tick/period:tick)+j)%count;
@@ -210,6 +250,7 @@ void step(int period,int limit) {
 int statValue(int i,int field) {
     if(i<0) return field==0?tick:field==1?injected:field==2?delivered:idle;
     if(i>=count) return -1;
+    if(field==7)return rxHeld[i];
     auto &a=q[i];
     return field==0?a.used:field==1?a.capacity-a.used:field==2?a.sent:
            field==3?a.received:field==4?a.blocked:field==6?int(available(i)):int(a.stalled);
