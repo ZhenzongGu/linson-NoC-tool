@@ -681,6 +681,8 @@ function renderDetails(){
   $("router-title").textContent=router?nodeKind(router)+" "+router.id:"节点";
   $("endpoint-flow").hidden=$("edit-dependencies").hidden=router?.kind!=="endpoint";
   $("program-open").hidden=router?.kind!=="router";
+  $("strict-label").hidden=router?.kind!=="router"||!!router?.program;
+  $("strict-mapping").checked=!!router?.strictMappings;
   $("program-open").textContent=router?.program?"路由程序 · 已启用":"路由程序";
   if(!router) return;
   $("links").replaceChildren();
@@ -940,6 +942,14 @@ $("export").onclick=()=>{
   const url=URL.createObjectURL(new Blob([JSON.stringify(validate(model),null,2)+"\n"],{type:"application/json"}));
   const link=document.createElement("a");link.href=url;link.download="noc-topology.json";link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);say("已导出拓扑和输入 VC 参数");
+};
+const strictLabel=document.createElement("label");
+strictLabel.id="strict-label";
+strictLabel.innerHTML='<input type="checkbox" id="strict-mapping"> 仅允许手动 VC 转换';
+$("edit-mappings").after(strictLabel);
+$("strict-mapping").onchange=e=>{
+  routerAt(selected).strictMappings=e.target.checked;persist();
+  say(e.target.checked?"未配置转换的输入将停止转发":"已恢复默认转发规则");
 };
 const viewport=document.createElement("div");
 viewport.id="viewport";stage.before(viewport);viewport.append(stage);

@@ -232,6 +232,7 @@ struct Run {
             else if(!req.contains("checkReceive"))compile(req.at("id"),req.at("program"));
             return;
         }
+        k.physical=k.count;
         if(!preview)for(auto &n:ns)if(n.contains("architecture")&&n.at("architecture").value("enabled",false)){
             require(source=="@traffic","使用自定义内部结构时，请先添加端点流量并选择按端点流量配置");
             architecture(n.at("id"),n.at("architecture"));
@@ -241,10 +242,26 @@ struct Run {
         auto connect=[&](int i,int j,int kind){
             require(k.relation(i,j,kind)==0,"转换总数超限");if(!kind)edges[i].push_back(j);
         };
-        for(auto [i,j]:internalEdges)connect(i,j,0);
+        // Compress each local DAG to its external port pairs. Keep actual
+        // storage hops separately so the global route cost is physical hops.
+        vector<vector<int>> upstream(k.count);
+        set<int> exits;
+        for(auto [i,j]:internalEdges){
+            upstream[j].push_back(i);
+            if(j<k.physical)exits.insert(j);
+        }
+        for(int dest:exits){
+            vector<int> todo={dest};
+            for(size_t p=0;p<todo.size();p++){
+                int j=todo[p];
+                for(int i:upstream[j])if(k.fabric[i].emplace(dest,j).second&&i>=k.physical)todo.push_back(i);
+            }
+        }
+        set<string> strict;
         for(auto& n:ns){
-            string id=n.at("id");if(custom.count(id))continue;
+            string id=n.at("id");
             if(preview&&id!=req.at("preview"))continue;
+            if(n.value("strictMappings",false))strict.insert(id);
             if(n.contains("program")&&n.at("program")!="")compile(id,n.at("program"));
             for(string field:{"vc_mappings","dependencies"})if(n.contains(field))for(auto& r:n.at(field)){
                 int i=lookup(r.at("from_link"),vc(r.at("in_vc"))),j=lookup(r.at("to_link"),vc(r.at("out_vc")));
@@ -254,15 +271,29 @@ struct Run {
         }
         int total=0,missing=0;bool inject=false;
         vector<int> single;
-        for(int i=0;i<k.count;i++)if(channels[i].v<0)single.push_back(i);
-        for(int i=0;i<k.count;i++){
+        for(int i=0;i<k.physical;i++)if(channels[i].v<0)single.push_back(i);
+        if(!custom.empty()&&!programs.empty()){
+            require(k.storage<=Kernel::MaxSlots,"缓冲总量超限");
+            k.targetSlot.resize(k.storage);
+        }
+        for(int i=0;i<k.physical;i++){
             auto &ch=channels[i];auto &q=k.q[i];
             if(q.source&&!q.response)inject=true;
-            if(!custom.count(ch.b)&&ch.v<0&&!q.sink&&!q.routed)for(int j:single)
+            if(!strict.count(ch.b)&&ch.v<0&&!q.sink&&!q.routed)for(int j:single)
                 if(channels[j].a==ch.b&&channels[j].b!=ch.a)connect(i,j,0);
             if(programs.count(ch.b)){
-                auto &out=programs.at(ch.b);edges[i].assign(out.begin(),out.end());
                 op(nodes.at(ch.b)+1,-1,i,ch.v);
+                edges[i].clear();
+                for(int j:programs.at(ch.b))if(k.possible(i,j))edges[i].push_back(j);
+            }
+            if(custom.count(ch.b)){
+                auto &paths=k.fabric[i];
+                if(!strict.count(ch.b)&&!programs.count(ch.b)&&!q.routed)
+                    for(auto [dest,next]:paths)if(ch.v>=0||channels[dest].v>=0)edges[i].push_back(dest);
+                auto &allowed=edges[i];
+                size_t prior=allowed.size();
+                allowed.erase(remove_if(allowed.begin(),allowed.end(),[&](int j){return !paths.count(j);}),allowed.end());
+                if(allowed.size()!=prior)plan["warnings"].push_back(ch.b+" 输入 "+ch.id+" 的部分候选输出没有内部通路");
             }
             if(!q.sink&&edges[i].empty())missing++;
             total+=edges[i].size();require(total<=262144,"候选路径过多");
@@ -310,7 +341,17 @@ struct Run {
         }
         vector<int> path;
         for(int i=end;;i=prev[i]){path.push_back(i);if(prev[i]==i)break;}
-        for(auto it=path.rbegin();it!=path.rend();++it)require(k.hop(*it)==0,"路径过长");
+        int last=-1;
+        for(auto it=path.rbegin();it!=path.rend();++it){
+            if(last>=0&&programs.empty()){
+                int next=k.localNext(last,*it);
+                while(next!=*it){
+                    require(next>=k.physical&&k.hop(next)==0,"内部路径无效或过长");
+                    next=k.localNext(next,*it);
+                }
+            }
+            require(k.hop(*it)==0,"路径过长");last=*it;
+        }
         if(!programs.empty()){
             op(0,-2,f,flag,nodes.at(a),nodes.at(b));
             vector<bool> seen(k.count);

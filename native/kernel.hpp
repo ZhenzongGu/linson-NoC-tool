@@ -3,6 +3,7 @@
 #include <cstdio>
 #endif
 #include <vector>
+#include <map>
 struct Kernel {
 static constexpr int Channels=32768, Rules=65536, Links=512+4096;
 struct Merge { int out,inputs[64],size,cursor; bool rotate; };
@@ -65,6 +66,40 @@ struct Next {int flow,out,prev;};
 Next routes[MaxHops+1];
 int reserved[Channels],locked[Channels],serial[MaxSlots],inSerial[Channels];
 bool programmed;
+// Physical next hops are chosen before traversing internal storage.
+std::map<int,std::map<int,int>> fabric;
+std::vector<int> targetSlot;
+int targetIn[Channels],targetLock[Channels];
+int physical=Channels;
+int localNext(int i,int target)const{
+    auto row=fabric.find(i);
+    if(row==fabric.end())return target;
+    auto next=row->second.find(target);
+    return next==row->second.end()?-1:next->second;
+}
+int destination(int i,int f,int id){
+    return i>=physical?targetSlot[base[i]+head[i]]:decide(i,f,id,false);
+}
+bool possible(int i,int output){
+    int n=nodeOf[i];bool match=true,dynamic=false;
+    for(int j=beginOp[n];j<endOp[n];j++){
+        auto &o=ops[j];
+        if(o.kind>=10){
+            auto known=[](int t){return t==0||t==6||t==7||t==12;};
+            if(!known(o.a)||!known(o.c)){dynamic=true;continue;}
+            int x=readArg(o.a,o.b,i,0,0),y=readArg(o.c,o.d,i,0,0);
+            match=match&&(o.kind==10?x==y:o.kind==11?x!=y:o.kind==12?x<y:
+                 o.kind==13?x<=y:o.kind==14?x>y:o.kind==15?x>=y:(x&y)!=0);
+            continue;
+        }
+        if(match&&o.kind==1){
+            if(output==o.a)return true;
+            if(!dynamic)return false;
+        }
+        match=true;dynamic=false;
+    }
+    return false;
+}
 int readArg(int type,int arg,int i,int f,int id){
     switch(type){
       case 1:return flag[f];case 2:return src[f];case 3:return dst[f];
@@ -184,7 +219,7 @@ void step(int period,int limit) {
                 int pos=front(i),f=owner[pos],out=-1;
                 if(programmed){
                     int s=serial[base[i]+head[i]];
-                    out=s%flows[f].length?locked[i]-1:decide(i,f,s/flows[f].length+1,false);
+                    out=s%flows[f].length?locked[i]-1:localNext(i,destination(i,f,s/flows[f].length+1));
                     if(reserved[m.out]&&reserved[m.out]!=i+1)continue;
                 }else if(pos+1<flows[f].end)out=route[pos+1];
                 if(out==m.out){winner[m.out]=i+1;break;}
@@ -204,10 +239,12 @@ void step(int period,int limit) {
                     if(i==route[f.end-1]||decide(i,k,id,false)==-2){consume(a);f.done++;delivered++;}
                     continue;
                 }
-                int out=first?decide(i,k,id,false):locked[i]-1;
+                int target=first?destination(i,k,id):targetLock[i];
+                int out=first?localNext(i,target):locked[i]-1;
                 if(out<0 || reserved[out]!=(first?0:i+1) || !transfer(i,out))continue;
                 consume(a);pending[out]=pos;inSerial[out]=s;
-                if(first)decide(i,k,id,true);
+                if(out>=physical)targetIn[out]=target;
+                if(first){targetLock[i]=target;if(nodeOf[i])decide(i,k,id,true);}
                 locked[i]=last?0:out+1;reserved[out]=last?0:i+1;
             }
             else if(pos+1==f.end){consume(a);f.done++;delivered++;}
@@ -271,6 +308,7 @@ void step(int period,int limit) {
         if(storage<=MaxSlots && a.pushed){
             int slot=base[i]+(head[i]+a.used)%a.capacity;
             slots[slot]=pending[i];serial[slot]=inSerial[i];
+            if(programmed&&i>=physical)targetSlot[slot]=targetIn[i];
         }
         if(storage<=MaxSlots && a.taken)head[i]=(head[i]+1)%a.capacity;
         a.used+=int(a.pushed)-int(a.taken);

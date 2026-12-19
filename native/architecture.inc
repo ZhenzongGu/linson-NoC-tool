@@ -4,7 +4,7 @@
    const r=routerAt(selected),active=r?.architecture?.enabled;
    entry.hidden=r?.kind!=="router";
    entry.textContent="内部结构 · "+(active?"自定义":r?.architecture?.parts?.length?"默认（有草稿）":"默认");
-   $("program-open").disabled=!!active;$("edit-mappings").disabled=!!active;
+   $("program-open").disabled=false;$("edit-mappings").disabled=false;
  }
  window.addEventListener("node-selection",sync);sync();
  const dialog=document.createElement("dialog");
@@ -133,14 +133,21 @@
      b.onlostpointercapture=()=>d=null;
    });
    if(standard&&!inspecting){
-     props.textContent="默认结构由输入缓冲和选路规则生成。切换到自定义内部结构可编辑草稿，也可直接使用拆分模板。";
+     props.textContent=node.program?"按路由程序显示候选输出，运行时由数据包和状态决定。":node.strictMappings?"仅使用手动转换，未配置的输入不转发。":"已配置的输入按转换表转发，其余单通道输入自动转发到非回转输出。";
+     for(const p of g.parts.filter(p=>p.type==="Buffer")){
+       const row=document.createElement("div");
+       const explicit=node.vc_mappings?.some(r=>r.from_link===p.link&&r.in_vc===p.vc);
+       const dest=g.wires.filter(w=>g.parts[w[0]]===p).map(w=>g.parts[g.wires.find(e=>e[0]===w[1])[1]].link);
+       row.textContent=label(p)+" · "+(node.program?"程序":explicit?"手动":dest.length?"自动":"未配置")+" → "+(dest.join("、")||"无");
+       props.append(row);
+     }
      msg("点击 FIFO 查看输入队列。Switch 表示输出仲裁。");return;
    }
    if(inspecting){
      if(standard){msg((node.program?"连线表示程序候选输出，实际路径由程序决定。":"连线表示允许的转发路径。")+"同一物理输出的 VC 共享仲裁，Switch 不额外缓存。点击 FIFO 查看队列。");return;}
      msg(!g.enabled&&node.architecture?.parts?.length?"当前仿真使用默认路由器。图中的自定义结构仅为草稿，启用后需重新运行才能查看其队列。":"点击输入缓冲、FIFO、Register 或带寄存槽的合并组件查看内容。");return;
    }
-   msg(from>=0?"点击目标组件完成连接。":"拖动组件布局，选中后点击「从这里连线」。自定义模式使用定向端点流量，替代该节点的路由程序及转换表。");
+   msg(from>=0?"点击目标组件完成连接。":"连线表示硬件通路。实际转发还需满足路由程序或 VC 转换。请使用端点定向流量。");
    const p=g.parts[pick];if(!p){props.textContent="固定端口由外部链路和 VC 生成。模板连接所有输入与输出，每个共享输出独立轮询仲裁。手动接线时未使用的端口不转发。";return;}
    const title=document.createElement("b");title.textContent=name(pick);props.append(title);
    const hint=document.createElement("p");hint.className="hint";hint.textContent=help[types.indexOf(p.type)];props.append(hint);
