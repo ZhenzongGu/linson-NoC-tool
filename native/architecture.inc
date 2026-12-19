@@ -20,6 +20,11 @@
  #arch .storage{background:#ddf5ee;border-color:#298572}
  #arch .logic{background:#fff3da;border-color:#b0873e}
  #arch .picked{outline:3px solid #173c61;outline-offset:3px}
+ #arch.inspecting .palette,#arch.inspecting .props,#arch.inspecting>.actions,#arch.inspecting #arch-save{display:none}
+ #arch.inspecting .work{display:block}
+ #arch.inspecting .part{cursor:default;opacity:.5}
+ #arch.inspecting .part.inspectable{cursor:pointer;opacity:1}
+ #arch.inspecting .inspectable:hover{outline:3px solid #28a893}
  #arch .props select,#arch .props input{width:100%}
  #arch .foot{display:flex;align-items:center;justify-content:space-between;padding:12px;gap:10px}
  #arch .foot button{white-space:nowrap}
@@ -48,6 +53,8 @@
    graph.parts.forEach((p,i)=>{if(keep(p,i)){map.set(i,parts.length);parts.push(p);}});
    return {enabled:graph.enabled,parts,wires:graph.wires.filter(([a,b])=>map.has(a)&&map.has(b)).map(([a,b])=>[map.get(a),map.get(b)])};
  }
+ let inspecting=false;
+ const originalIndex=new WeakMap();
  function populate(old){
    const parts=[],indices=new Map(),remap=new Map();
    const key=p=>JSON.stringify([p.type,p.link,p.vc]);
@@ -56,6 +63,7 @@
      indices.set(key(p),parts.length);parts.push(p);
    });
    old.parts.forEach((p,i)=>{
+     originalIndex.set(p,i);
      if(!fixed(p)){remap.set(i,parts.length);parts.push(p);}
      else if(indices.has(key(p)))remap.set(i,indices.get(key(p)));
    });
@@ -85,7 +93,9 @@
    const svg=paper.querySelector("svg");svg.setAttribute("height",height);svg.setAttribute("width","100%");
    lines();props.replaceChildren();
    g.parts.forEach((p,i)=>{
+     const queue=inspecting?window.bufferView.find(p,node.id,originalIndex.get(p)):-1;
      const b=button(paper,name(i),()=>{
+       if(inspecting){if(queue>=0){pick=i;draw();window.bufferView.inspect(queue);}return;}
        if(moved)return;
        if(from>=0&&p.type==="Input"&&from!==i)return msg("输入端口只能作为连线起点。");
        if(from>=0&&from!==i&&!g.wires.some(w=>w[0]===from&&w[1]===i)){g.wires.push([from,i]);mode.value="custom";}
@@ -95,6 +105,11 @@
      const small=document.createElement("small");small.textContent=types.indexOf(p.type)<2?label(p):p.type==="FIFO"?"深度 "+p.depth:({Register:"1 Flit",DEMUX:"目的选路",MUX:"固定优先",Arbiter:"轮询"})[p.type];b.append(small);
      const place=()=>{b.style.left=p.x+"px";b.style.top=p.y+"px";};place();
      let d,moved=false;
+     if(inspecting){
+       if(queue>=0){b.classList.add("inspectable");b.title="查看缓冲区内容";}
+       else b.disabled=true;
+       return;
+     }
      if(fixed(p)){
        b.style.cursor="pointer";b.style.borderStyle="dashed";
        b.title=label(p)+" · 外部通道，固定不可编辑";
@@ -105,6 +120,7 @@
        moved=true;p.x=Math.min(right-132,Math.max(140,e.clientX-d[0]));p.y=Math.min(height-65,Math.max(4,e.clientY-d[1]));place();lines();};
      b.onlostpointercapture=()=>d=null;
    });
+   if(inspecting){msg("点击输入缓冲、FIFO、Register 或带寄存槽的合并组件查看内容。");return;}
    msg(from>=0?"点击目标组件完成连接。":"拖动组件布局，选中后点击「从这里连线」。自定义模式使用定向端点流量，替代该节点的路由程序及转换表。");
    const p=g.parts[pick];if(!p){props.textContent="固定端口由外部链路和 VC 生成。模板连接所有输入与输出，每个共享输出独立轮询仲裁。手动接线时未使用的端口不转发。";return;}
    const title=document.createElement("b");title.textContent=name(pick);props.append(title);
@@ -159,10 +175,16 @@
    pick=-1;draw();paper.parentElement.scrollTo(0,0);
    msg("已连接 "+m+" 个输入和 "+n+" 个输出，共 "+(before?m:m*n)+" 个 FIFO。保存后生效。");
  };
- entry.onclick=()=>{
-   node=routerAt(selected);populate(JSON.parse(JSON.stringify(node.architecture||{parts:[],wires:[]})));
+ const edit=button($("arch-cancel").parentElement,"编辑结构",()=>{dialog.close();openGraph(node,false);});
+ function openGraph(router,read){
+   node=router;inspecting=read;
+   if(read)window.bufferView.pause();
+   dialog.classList.toggle("inspecting",read);edit.hidden=!read;$("arch-cancel").textContent=read?"关闭":"取消";
+   populate(JSON.parse(JSON.stringify((!read||node.architecture?.enabled)&&node.architecture||{parts:[],wires:[]})));
    mode.value=g.enabled?"custom":"default";pick=from=-1;$("arch-title").textContent=node.id+" 内部结构";draw();dialog.showModal();
- };
+ }
+ window.openStorage=router=>openGraph(router,true);
+ entry.onclick=()=>openGraph(routerAt(selected),window.bufferView.active());
  $("arch-cancel").onclick=()=>dialog.close();
  $("arch-save").onclick=async()=>{
    g.enabled=mode.value==="custom";

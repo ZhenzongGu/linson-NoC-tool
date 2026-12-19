@@ -1,7 +1,7 @@
 (()=>{
   let sim,plan,timer,revision=0,settings;
   let watch=-1,snapshot,inspectVersion=0;
-  const viewer=$("fifo-view"),picker=$("fifo-select");
+  const viewer=$("fifo-view"),picker=$("fifo-name");
   function queueName(q){return q.internal?q.link:linkLabel(byId(q.link))+" / "+(q.vc===null?"单通道":"VC "+q.vc);}
   function drawBuffer(){
     const items=$("fifo-items"),q=plan.queues[watch],t=snapshot.stats[0][0];
@@ -29,11 +29,8 @@
   async function inspect(i){
     if(!sim)return;
     pause();watch=i;const ver=++inspectVersion;
-    if(!viewer.open){
-      picker.replaceChildren(...plan.queues.map((q,j)=>new Option(queueName(q),j)));
-      viewer.showModal();
-    }
-    picker.value=String(i);$("fifo-step").disabled=true;
+    if(!viewer.open)viewer.showModal();
+    picker.textContent=queueName(plan.queues[i]);$("fifo-step").disabled=true;
     $("fifo-summary").textContent="正在读取…";$("fifo-items").replaceChildren();
     while(busy&&ver===inspectVersion)await new Promise(resolve=>setTimeout(resolve,25));
     if(ver!==inspectVersion||!sim)return;
@@ -46,12 +43,14 @@
       drawBuffer();
     }catch(e){$("fifo-summary").textContent=e.message;}
   }
-  picker.onchange=()=>inspect(Number(picker.value));
   viewer.onclose=()=>{watch=-1;inspectVersion++;};
   $("fifo-step").onclick=()=>{if(!busy)start(true);};
-  function viewButton(i,text){
-    const b=document.createElement("button");b.textContent=text;b.onclick=()=>inspect(i);return b;
-  }
+  window.bufferView={
+    active:()=>!!sim,pause,inspect,
+    find:(p,id,index)=>plan.queues.findIndex(q=>p.type==="Input"?
+      !q.internal&&q.link===p.link&&q.vc===p.vc:
+      q.internal===id&&q.link===id+" / "+p.type+" #"+(index+1))
+  };
   const fields=["sim-source","sim-cycles","sim-period","sim-duration"];
   const report=s=>$("sim-status").textContent=s;
   const info=document.createElement("div");
@@ -64,9 +63,6 @@
       const title=document.createElement("strong");
       title.textContent="输入缓冲 "+focus.label+" · "+focus.used+" / "+focus.cap+" Flit";
       info.append(title);
-      for(const [i,text] of focus.items){
-        info.append(viewButton(i,text));
-      }
     }
     for(const el of $("nodes").children){
       const a=loads.get(el.dataset.router);
@@ -82,7 +78,6 @@
       const link=q.internal?{id:q.link,to:q.internal}:byId(q.link),a=loads.get(link.to),b=loads.get(link.from);
       if(a){
         a.used+=v(i,0);a.cap+=q.cap;a.blocked+=v(i,5);
-        a.items.push([i,link.id+(q.internal?"":" / "+(q.vc===null?"单通道":"VC "+q.vc))+"　"+v(i,0)+" / "+q.cap+(v(i,5)?" · 阻塞":"")]);
       }
       if(b){b.ports.add(link.id);b.sent+=v(i,2);}
     });
@@ -162,8 +157,7 @@
       for(const value of [q.internal?q.link:linkLabel(byId(q.link)),q.internal?"内部":q.vc??"单通道",v(i,0)+" / "+q.cap,q.internal?"空余 "+v(i,1):q.ready?(v(i,6)?"Ready":"等待"):v(i,1),v(i,2),v(i,4)]){
         row.insertCell().textContent=value;
       }
-      row.insertCell().append(viewButton(i,"查看"));
-      rows.append(row);
+      if(!q.internal)rows.append(row);
     });
     $("sim-data").replaceChildren(rows);updateLoad(v,t);drawWires();
     if(plan.flows.length){
