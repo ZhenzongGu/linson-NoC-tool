@@ -11,16 +11,22 @@ def run():
     a=call(dict(model=m,settings=[80,1,0],source="@traffic"))
     for _ in range(79):a=call(dict(session=a["session"]))
     return [x[2] for x in a["stats"][1:]]
-assert run()==[10,0,10,10,10]
+def reject(path,req):
+    try:call(req,path);raise AssertionError("Unexpected route accepted")
+    except urllib.error.HTTPError as e:
+        error=json.load(e)["error"]
+        assert "L0" in error and "L1" in error,error
+reject("/check",dict(model=m,id="R",graph=r["architecture"]))
+reject("/run",dict(model=m,settings=[80,1,0],source="@traffic"))
 r["program"]='state turn = 0;\nif (state.turn == 0) return Route("L1", 0);\nreturn Route("L2", 0);\non_grant state.turn ^= 1;'
 assert run()==[10,6,4,10,4]
 r["program"]='if (input.link == "L0") return Route("L2", 0);\nreturn Route("L1", 0);'
 assert call(dict(model=m,preview="R"),"/check")==[["L0",0,"L2",0]]
-assert run()==[10,0,10,10,10]
+reject("/check",dict(model=m,id="R",graph=r["architecture"]))
 r["architecture"]["parts"]=parts[:1]+parts[1:2]
 r["architecture"]["wires"]=[[0,1]]
 try:run();raise AssertionError("Policy bypass")
-except urllib.error.HTTPError as e:assert "不可达" in json.load(e)["error"]
+except urllib.error.HTTPError as e:assert "没有对应路由" in json.load(e)["error"]
 print("Policy intersection passed")
 
 r.pop("architecture")

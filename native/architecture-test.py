@@ -1,6 +1,7 @@
 import sys,json,urllib.request
 def run(graph,traffic,inputs,outputs):
     routers=[dict(id="R",kind="router",architecture=dict(enabled=True,parts=graph[0],wires=graph[1]))]
+    routers[0]["vc_mappings"]=[dict(from_link="L"+str(i),in_vc=0,to_link="L"+str(j),out_vc=0) for i in range(inputs) for j in range(inputs,inputs+outputs)]
     links=[]
     for i in range(inputs+outputs):
         e="E"+str(i)

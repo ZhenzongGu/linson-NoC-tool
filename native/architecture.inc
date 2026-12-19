@@ -95,7 +95,7 @@
    g.parts.forEach((p,i)=>{
      const fifo=standard&&p.type==="FIFO";
      const queue=(standard?fifo:inspecting)&&window.bufferView.active()?window.bufferView.find(fifo?{...p,type:"Input"}:p,node.id,originalIndex.get(p)):-1;
-     const b=button(paper,name(i),()=>{
+     const b=button(paper,name(i),async()=>{
        if(inspecting||standard){
          if(queue>=0){pick=i;draw();window.bufferView.inspect(queue);}
          else if(fifo&&!window.bufferView.active())window.bufferView.empty(node.id+" · FIFO · "+label(p),p.depth,depth=>{
@@ -108,7 +108,26 @@
        }
        if(moved)return;
        if(from>=0&&p.type==="Input"&&from!==i)return msg("输入端口只能作为连线起点。");
-       if(from>=0&&from!==i&&!g.wires.some(w=>w[0]===from&&w[1]===i)){g.wires.push([from,i]);mode.value="custom";}
+       if(from>=0&&from!==i&&!g.wires.some(w=>w[0]===from&&w[1]===i)){
+         const ports=(start,dir,type)=>{
+           const seen=new Set([start]);
+           for(const v of seen)for(const w of g.wires)if(w[dir]===v)seen.add(w[1-dir]);
+           return [...seen].map(j=>g.parts[j]).filter(part=>part.type===type);
+         };
+         const inputs=ports(from,1,"Input"),outputs=ports(i,0,"Output");
+         if(inputs.length&&outputs.length){
+           const rev=version,start=from,old=JSON.stringify(g);
+           let paths;
+           try{paths=await request("/check",{model,preview:node.id});}
+           catch(e){return msg(e.message);}
+           if(!dialog.open||rev!==version||start!==from||old!==JSON.stringify(g))return;
+           const allowed=new Set(paths.map(path=>JSON.stringify(path)));
+           for(const a of inputs)for(const b of outputs)
+             if(!allowed.has(JSON.stringify([a.link,a.vc??-1,b.link,b.vc??-1])))
+               return msg("无法连线，路由策略未允许 "+label(a)+" → "+label(b)+"。");
+         }
+         g.wires.push([from,i]);mode.value="custom";
+       }
        pick=i;from=-1;draw();
      });
      b.className="part "+(i===pick?"picked ":"")+(["FIFO","Register"].includes(p.type)?"storage":types.indexOf(p.type)>3?"logic":"");
@@ -153,7 +172,7 @@
      msg(!g.enabled&&node.architecture?.parts?.length?"当前仿真使用默认路由器。图中的自定义结构仅为草稿，启用后需重新运行才能查看其队列。":"点击输入缓冲、FIFO、Register 或带寄存槽的合并组件查看内容。");return;
    }
    msg(from>=0?"点击目标组件完成连接。":"连线表示硬件通路。实际转发还需满足路由程序或 VC 转换。请使用端点定向流量。");
-   const p=g.parts[pick];if(!p){props.textContent="固定端口由外部链路和 VC 生成。模板连接所有输入与输出，每个共享输出独立轮询仲裁。手动接线时未使用的端口不转发。";return;}
+   const p=g.parts[pick];if(!p){props.textContent="固定端口由外部链路和 VC 生成。模板仅连接路由策略允许的通道，每个共享输出独立轮询仲裁。手动接线时未使用的端口不转发。";return;}
    const title=document.createElement("b");title.textContent=name(pick);props.append(title);
    const hint=document.createElement("p");hint.className="hint";hint.textContent=help[types.indexOf(p.type)];props.append(hint);
    if(fixed(p)){
@@ -184,30 +203,48 @@
    populate({parts:[],wires:[]});pick=from=-1;mode.value="custom";draw();return true;
  }
  $("arch-clear").onclick=clear;
- for(const before of [true,false])$(before?"arch-before":"arch-after").onclick=()=>{
-   const m=channels("Input").length,n=channels("Output").length;
+ const routeKey=(l,v)=>JSON.stringify([l,v??-1]);
+ for(const before of [true,false])$(before?"arch-before":"arch-after").onclick=async()=>{
+   const rev=version,ins=channels("Input"),outs=channels("Output"),m=ins.length,n=outs.length;
    if(!m||!n)return msg("模板需要至少一个输入和一个输出通道。");
-   const count=m+n+(m>1?n:0)+(n>1?m:0)+m*(before?1:n);
-   if(count>64||count+m*n-m-n>256)return msg("全连接模板需要 "+count+" 个组件，超出组件或连线限制，请手动接线。");
+   let paths;
+   try{paths=await request("/check",{model,preview:node.id});}
+   catch(e){return msg(e.message);}
+   if(rev!==version||!dialog.open)return;
+   const index=list=>new Map(list.map((p,i)=>[routeKey(p.link,p.vc),i]));
+   const inputs=index(ins),outputs=index(outs),routes=ins.map(()=>new Set()),degree=outs.map(()=>0);
+   for(const [a,x,b,y] of paths){
+     const i=inputs.get(routeKey(a,x)),j=outputs.get(routeKey(b,y));
+     if(!routes[i].has(j)){routes[i].add(j);degree[j]++;}
+   }
+   const pairs=degree.reduce((a,b)=>a+b,0);
+   if(!pairs)return msg("没有允许的路由，请先配置路由策略。");
+   const active=routes.filter(r=>r.size).length,used=degree.filter(Boolean).length;
+   const fifos=before?active:pairs;
+   const count=active+used+degree.filter(d=>d>1).length+routes.filter(r=>r.size>1).length+fifos;
+   if(count>64||count+pairs-active-used>256)return msg("模板超出组件或连线限制，请手动接线。");
    if(!clear())return;
-   const span=before?Math.max(m,n)*80:m*n*80;
+   let branchIndex=0;
+   const span=Math.max(m,n,fifos)*80;
    const row=(i,total)=>Math.round((i+.5)*span/total)-8;
    const chain=(i,type,x,y)=>{const j=add(type,x,y);g.wires.push([i,j]);return j;};
    const targets=Array.from({length:n},(_,j)=>{
-     if(m===1)return m+j;
+     if(degree[j]<2)return m+j;
      const arb=add("Arbiter",512,row(j,n));g.wires.push([arb,m+j]);return arb;
    });
    for(let i=0;i<m;i++){
+     if(!routes[i].size)continue;
      const y=row(i,m);
      let src=before?chain(i,"FIFO",176,y):i;
-     if(n>1)src=chain(src,"DEMUX",before?336:176,y);
-     targets.forEach((dest,j)=>{
-       const branch=before?src:chain(src,"FIFO",336,row(i*n+j,m*n));
+     if(routes[i].size>1)src=chain(src,"DEMUX",before?336:176,y);
+     routes[i].forEach(j=>{
+       const dest=targets[j];
+       const branch=before?src:chain(src,"FIFO",336,row(branchIndex++,pairs));
        g.wires.push([branch,dest]);
      });
    }
    pick=-1;draw();paper.parentElement.scrollTo(0,0);
-   msg("已连接 "+m+" 个输入和 "+n+" 个输出，共 "+(before?m:m*n)+" 个 FIFO。保存后生效。");
+   msg("已连接 "+active+" 个输入和 "+used+" 个输出，共 "+fifos+" 个 FIFO。保存后生效。");
  };
  const edit=button($("arch-cancel").parentElement,"编辑结构",()=>{dialog.close();openGraph(node,false);});
  const enable=button($("arch-cancel").parentElement,"启用此结构",()=>{
@@ -270,7 +307,7 @@
    if(!copy.enabled&&copy.parts.length&&!confirm("当前为默认路由器。仅保存草稿，内部 FIFO 和连线不会参与仿真。确定只保存草稿？取消后可选择自定义内部结构。"))return;
    if(copy.parts.length>64)return msg("已接线端口与内部组件合计不能超过 64 个");
    try{
-     if(copy.enabled)await request("/check",{model,id:target.id,graph:copy});
+     if(copy.enabled||copy.wires.length)await request("/check",{model,id:target.id,graph:copy});
      if(node!==target||!dialog.open)return;
      target.architecture=copy;persist();renderDetails();dialog.close();say(target.id+(copy.enabled?" 已启用自定义结构，请按端点流量运行":" 使用默认路由器，自定义结构未启用"));
    }catch(e){msg(e.message);}

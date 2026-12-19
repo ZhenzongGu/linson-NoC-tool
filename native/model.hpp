@@ -246,16 +246,18 @@ struct Run {
                 plan["queues"].push_back({{"link",id},{"vc",v},{"ready",ready},{"cap",cap}});
             }
         }
+        bool graphCheck=check&&req.contains("graph");
+        if(graphCheck)req["preview"]=req.at("id");
         bool preview=check&&req.contains("preview");
         if(check&&!preview){
-            if(req.contains("graph")){
-                require(req.at("graph").at("parts").size()>=2,"请先连接输入和输出");
-                architecture(req.at("id"),req.at("graph"));
-            }
-            else if(!req.contains("checkReceive"))compile(req.at("id"),req.at("program"));
+            if(!req.contains("checkReceive"))compile(req.at("id"),req.at("program"));
             return;
         }
         k.physical=k.count;
+        if(graphCheck){
+            require(req.at("graph").at("parts").size()>=2,"请先连接输入和输出");
+            architecture(req.at("id"),req.at("graph"));
+        }else
         for(auto &n:ns)if(n.contains("architecture")&&n.at("architecture").value("enabled",false)){
             if(preview&&(!req.value("effective",false)||n.at("id")!=req.at("preview")))continue;
             require(preview||source=="@traffic","使用自定义内部结构时，请先添加端点流量并选择按端点流量配置");
@@ -312,9 +314,14 @@ struct Run {
             }
             if(custom.count(ch.b)){
                 auto &paths=k.fabric[i];
-                if(!strict.count(ch.b)&&!programs.count(ch.b)&&!q.routed)
-                    for(auto [dest,next]:paths)if(ch.v>=0||channels[dest].v>=0)edges[i].push_back(dest);
                 auto &allowed=edges[i];
+                auto port=[&](int t)->string{
+                    auto &c=channels[t];
+                    return c.id+(c.v<0?" / 单通道":" / VC "+to_string(c.v));
+                };
+                for(auto [dest,next]:paths)
+                    require(find(allowed.begin(),allowed.end(),dest)!=allowed.end(),
+                            ch.b+" 内部连线没有对应路由："+port(i)+" → "+port(dest)+"。请断开该路径或修改路由策略。");
                 size_t prior=allowed.size();
                 allowed.erase(remove_if(allowed.begin(),allowed.end(),[&](int j){return !paths.count(j);}),allowed.end());
                 if(allowed.size()!=prior)plan["warnings"].push_back(ch.b+" 输入 "+ch.id+" 的部分候选输出没有内部通路");
