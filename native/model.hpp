@@ -313,12 +313,27 @@ struct Run {
             }
         }
         auto label=[](string s,int v){return s+" / "+(v<0?"单通道":to_string(v));};
-        plan["flows"].push_back({{"source",label(a,x)+" · Flag "+to_string(flag)},{"destination",label(b,y)},{"args",{0,0,0,packets}}});
+        plan["flows"].push_back({{"source",label(a,x)+" · Flag "+to_string(flag)},{"destination",label(b,y)},{"args",{0,0,0,packets}},{"origin",label(a,x)},{"flag",flag},{"length",len}});
     }
-    J advance(bool single){
+    J advance(bool single,int watch=-1,bool inspect=false){
         int batch=single?1:min((cycles+99)/100,max(1,100000/(k.count+k.nr+k.pc+k.nf+1)));
-        for(int i=0;i<batch&&k.tick<cycles;i++)k.step(period,duration);
+        if(!inspect)for(int i=0;i<batch&&k.tick<cycles;i++)k.step(period,duration);
         J res={{"flows",J::array()},{"states",J::array()},{"stats",J::array()}};
+        // Only transmit the selected FIFO while running. Preserve all final queues
+        // in the client before the server releases the completed session.
+        res["buffers"]=J::object();
+        res["traceable"]=k.storage<=Kernel::MaxSlots;
+        if(k.storage<=Kernel::MaxSlots)for(int i=0;i<k.count;i++){
+            if(i!=watch&&k.tick!=cycles)continue;
+            auto &q=k.q[i];
+            if(!q.used)continue;
+            auto &items=res["buffers"][to_string(i)]=J::array();
+            for(int j=0;j<q.used;j++){
+                int s=k.base[i]+(k.head[i]+j)%q.capacity;
+                items.push_back(k.nf?k.owner[k.slots[s]]:k.slots[s]);
+                items.push_back(k.serial[s]);
+            }
+        }
         for(int i=-1;i<k.count;i++){
             J row=J::array();for(int j=0;j<(i<0?4:8);j++)row.push_back(k.statValue(i,j));
             res["stats"].push_back(move(row));

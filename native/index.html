@@ -91,7 +91,13 @@ body.focus main>.toolbar{margin-bottom:5px;padding:5px}
 <p class="hint">节点百分比为当前输入缓冲占用率。低于 50% 为绿色，达到 50% 为橙色，达到 80% 为红色。选中节点查看输入明细。</p>
 <div class="mapping-records"><table><thead><tr><th>路由器</th><th>输入缓冲占用率</th><th>占用 / 深度</th><th>阻塞通道数</th><th>累计发送 Flit</th><th>平均输出利用率</th></tr></thead><tbody id="router-load"></tbody></table></div></section>
 <div id="packet-panel" class="mapping-records" hidden><table><thead><tr><th>源端点 / VC</th><th>目的端点 / VC</th><th>目标包数</th><th>已注入包</th><th>已送达包</th></tr></thead><tbody id="packet-data"></tbody></table></div>
-<div class="mapping-records"><table><thead><tr><th>物理链路</th><th>VC</th><th>占用 / 深度</th><th>Credit 或 Ready</th><th>传输量</th><th>阻塞周期</th></tr></thead><tbody id="sim-data"></tbody></table></div>
+<div class="mapping-records"><table><thead><tr><th>链路或内部队列</th><th>VC</th><th>占用 / 深度</th><th>Credit 或 Ready</th><th>传输量</th><th>阻塞周期</th><th>队列内容</th></tr></thead><tbody id="sim-data"></tbody></table></div>
+<dialog id="fifo-view" style="width:min(890px,96vw)">
+<div class="bar"><h2>缓冲区内容</h2><form method="dialog"><button>关闭</button></form></div>
+<div class="side"><div class="actions"><select id="fifo-select" aria-label="查看队列" style="max-width:70%"></select><button id="fifo-step" class="primary">单步</button></div>
+<strong id="fifo-summary"></strong>
+<div class="mapping-records"><table><thead><tr><th>队列位置</th><th>包编号</th><th>来源 / VC</th><th>目的 / VC</th><th>Flag</th><th>Flit 序号</th></tr></thead><tbody id="fifo-items"></tbody></table></div>
+<p class="hint" id="fifo-hint"></p></div></dialog>
 </section>
 <dialog id="traffic"><div class="bar"><h2>端点流量</h2><form method="dialog"><button>关闭</button></form></div>
 <div class="side">

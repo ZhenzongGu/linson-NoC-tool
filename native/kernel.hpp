@@ -211,7 +211,10 @@ void step(int period,int limit) {
                 locked[i]=last?0:out+1;reserved[out]=last?0:i+1;
             }
             else if(pos+1==f.end){consume(a);f.done++;delivered++;}
-            else if(transfer(i,route[pos+1])){consume(a);pending[route[pos+1]]=pos+1;}
+            else if(transfer(i,route[pos+1])){
+                int out=route[pos+1];
+                consume(a);pending[out]=pos+1;inSerial[out]=serial[base[i]+head[i]];
+            }
         }
         for(auto &m:merges)if(m.rotate&&q[m.out].pushed)
             for(int j=0;j<m.size;j++)if(m.inputs[j]+1==winner[m.out])m.cursor=(j+1)%m.size;
@@ -225,7 +228,8 @@ void step(int period,int limit) {
             bool due=!starting || (f.mode==1 ? int((f.seed>>8)%100)<f.interval : tick>=f.next);
             int i=route[f.start];
             if(due && (!programmed || reserved[i]==(starting?0:-k-1)) && grant(i)){
-                if(programmed){inSerial[i]=f.sent;reserved[i]=(f.sent+1)%f.length?-k-1:0;}
+                inSerial[i]=f.sent;
+                if(programmed)reserved[i]=(f.sent+1)%f.length?-k-1:0;
                 if(starting && f.mode==0)f.next=tick+f.interval;
                 pending[i]=f.start;f.sent++;injected++;
                 if(f.mode==2 && f.sent%f.length==0 && (f.sent/f.length)%f.burst==0)
@@ -237,14 +241,22 @@ void step(int period,int limit) {
     for(int j=0;j<nr;j++){
         auto r=rules[(tick+j)%nr];
         auto &a=q[r.in];
-        if(r.kind!=1 && a.used && !a.taken && !a.gated && !(a.sink&&ejected[a.link]) && grant(r.out)) consume(a);
+        if(r.kind!=1 && a.used && !a.taken && !a.gated && !(a.sink&&ejected[a.link]) && grant(r.out)){
+            consume(a);
+            if(storage<=MaxSlots){
+                pending[r.out]=front(r.in);
+                inSerial[r.out]=serial[base[r.in]+head[r.in]];
+            }
+        }
     }
     for(int j=0;j<count;j++){
         int i=((period>0?tick/period:tick)+j)%count;
         auto &a=q[i];
         if(a.used && a.sink && !a.routed && !a.gated && !ejected[a.link]) { consume(a); delivered++; }
         if(period>0 && tick%period==0 && a.source && !a.response &&
-           (!limit || tick<limit) && grant(i)) injected++;
+           (!limit || tick<limit) && grant(i)){
+            pending[i]=i;inSerial[i]=injected++;
+        }
     }
     }
     // Commit simultaneously. Each transfer consumes exactly one upstream flit.
@@ -256,11 +268,11 @@ void step(int period,int limit) {
         if(a.stalled) a.blocked++;
         if(a.pushed || a.taken) idle=0;
         full[a.link]=false;
-        if(nf && a.pushed){
+        if(storage<=MaxSlots && a.pushed){
             int slot=base[i]+(head[i]+a.used)%a.capacity;
-            slots[slot]=pending[i];if(programmed)serial[slot]=inSerial[i];
+            slots[slot]=pending[i];serial[slot]=inSerial[i];
         }
-        if(nf && a.taken)head[i]=(head[i]+1)%a.capacity;
+        if(storage<=MaxSlots && a.taken)head[i]=(head[i]+1)%a.capacity;
         a.used+=int(a.pushed)-int(a.taken);
         a.sent+=a.pushed;
         a.received+=a.taken;

@@ -8,13 +8,15 @@
       busy=true;
       try{
         if(!sim)configure();
-        const data=await request("/run",{...(sim?{session:sim.id}:{model:validate(model),source:$("sim-source").value,settings}),single});
+        const data=await request("/run",{...(sim?{session:sim.id}:{model:validate(model),source:$("sim-source").value,settings}),single,watch});
         if(version!==revision){request("/close",{session:data.session}).catch(()=>{});return;}
         if(data.plan)plan=data.plan;
         sim={id:data.session,statValue:(i,j)=>data.stats[i+1][j],flowValue:(i,j)=>data.flows[i][j],stateValue:i=>data.states[i]};
         show();
+        snapshot=data;
+        if($("fifo-view").open)drawBuffer();
         if(timer&&data.stats[0][0]<settings[0])timer=setTimeout(advance,80);
-      }catch(e){if(version===revision){pause();sim=null;report(e.message);}}
+      }catch(e){if(version===revision){pause();sim=null;report(e.message);$("fifo-view").close();}}
       finally{busy=false;}
     }
     if(!single)timer=-1;

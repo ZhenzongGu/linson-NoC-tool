@@ -64,3 +64,11 @@ assert receive(dict(mode="block"),"@traffic")==[4,0]
 rx["links"][0]["flow_control"]="ready_valid"
 assert receive(dict(mode="block"),"@traffic")==[4,0]
 print("Receiver checks passed")
+rx["routers"][0]["traffic"][0].update(length=3,flag=17)
+a=post("/run",model=rx,settings=[8,1,0],source="@traffic")
+for _ in range(4):a=post("/run",session=a["session"])
+b=post("/run",session=a["session"],inspect=True,watch=0)
+assert b["stats"]==a["stats"] and b["buffers"]["0"]==[0,0,0,1,0,2,0,3]
+for _ in range(3):a=post("/run",session=a["session"])
+assert a["buffers"]==b["buffers"]
+print("FIFO snapshot passed")
