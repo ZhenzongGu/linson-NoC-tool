@@ -120,8 +120,8 @@ struct Run {
         for(auto& n:ns){
             string id=n.at("id");require(id.size()<=32&&!nodes.count(id));
             nodes.emplace(id,nodes.size());
-            k.xy[nodes.at(id)][0]=num(n.value("gridX",0),0,65535);
-            k.xy[nodes.at(id)][1]=num(n.value("gridY",0),0,65535);
+            k.xy[nodes.at(id)][0]=num(n.value("gridX",0),-65535,65535);
+            k.xy[nodes.at(id)][1]=num(n.value("gridY",0),-65535,65535);
             if(n.at("kind")=="endpoint")endpoints.insert(id);
         }
         for(auto& l:ls){

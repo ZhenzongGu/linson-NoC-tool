@@ -64,6 +64,10 @@ body.focus main>.toolbar{margin-bottom:5px;padding:5px}
 #drawing-tools button{padding:3px 8px}
 #drawing-tools input[type=range]{width:100px;padding:0}
 #drawing-tools .hint{font-size:12px}
+#viewport #stage{overflow:visible;background:transparent;box-shadow:none}
+#stage::before{content:"";position:absolute;inset:var(--paper-inset,0);background:white;box-shadow:0 2px 12px #263b5030}
+#viewport #stage.grid{background:none}
+#stage.grid::before{background-image:linear-gradient(#64829e88 1px,transparent 1px),linear-gradient(90deg,#64829e88 1px,transparent 1px),linear-gradient(#abc1d448 1px,transparent 1px),linear-gradient(90deg,#abc1d448 1px,transparent 1px);background-size:1000px 600px,1000px 600px,20px 20px,20px 20px;background-position:24px 19px}
 </style>
 </head>
 <body>
@@ -275,7 +279,7 @@ function validate(model){
   const routers=new Set();
   for(const router of model.routers){
     if(!router||!validId(router.id)||routers.has(router.id)||
-       ![router.x,router.y].every(n=>Number.isFinite(n)&&n>=.06&&n<=.94))throw Error("路由器编号或位置无效");
+       ![router.x,router.y].every(n=>Number.isFinite(n)&&Math.abs(n)<120))throw Error("路由器编号或位置无效");
     router.kind??="router";
     syncPosition(router);
     if(router.program!==undefined&&(router.kind!=="router"||typeof router.program!=="string"||router.program.length>8192))throw Error("路由程序无效或超过 8192 字符");
@@ -375,8 +379,8 @@ function syncPosition(n){
   setPosition(n,n.gridX,n.gridY);
 }
 function setPosition(n,x,y){
-  n.gridX=Math.min(1000,Math.max(0,Math.round(x)));
-  n.gridY=Math.min(600,Math.max(0,Math.round(y)));
+  n.gridX=Math.min(65535,Math.max(-65535,Math.round(x)));
+  n.gridY=Math.min(65535,Math.max(-65535,Math.round(y)));
   n.x=Number((.06+.88*n.gridX/1000).toFixed(9));
   n.y=Number((.94-.88*n.gridY/600).toFixed(9));
 }
@@ -437,8 +441,7 @@ function persist(){ try{sessionStorage.setItem(storageKey,JSON.stringify(model))
 const blockedLinks=new Set();
 function nodeBox(router,width,height){
   const w=Math.min(router.width??48,width),h=Math.min(router.height??38,height);
-  const x=Math.max(w/2,Math.min(width-w/2,24+router.gridX*(width-48)/1000));
-  const y=Math.max(h/2,Math.min(height-h/2,height-19-router.gridY*(height-38)/600));
+  const x=24+router.gridX,y=619-router.gridY;
   return {x,y,w,h};
 }
 function positionNode(node,router){
@@ -516,10 +519,11 @@ stage.addEventListener("dblclick",event=>{const link=wireAt(event);if(link)openL
 function drawWires(){
   const width=stage.clientWidth,height=stage.clientHeight;
   wireLayout=layoutLinks(model.routers,model.links,width,height);
-  const ratio=Math.min(3,Math.max(1,(devicePixelRatio||1)*zoom));
-  canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
+  const ratio=Math.min(2,devicePixelRatio||1),w=viewport.clientWidth,h=viewport.clientHeight;
+  Object.assign(canvas.style,{left:-tx/zoom+"px",top:-ty/zoom+"px",width:w/zoom+"px",height:h/zoom+"px"});
+  canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
   const ctx=canvas.getContext("2d");
-  ctx.scale(ratio,ratio);
+  ctx.setTransform(ratio*zoom,0,0,ratio*zoom,ratio*tx,ratio*ty);
   const related=link=>link.from===selected||link.to===selected;
   const layer=link=>link===hoveredLink?2:related(link)?1:0;
   const links=[...model.links].sort((a,b)=>layer(a)-layer(b));
@@ -571,6 +575,7 @@ function selectRouter(router){
   render();
 }
 function render(){
+  expandSheet();
   setHoveredLink(undefined);
   const endpoints=model.routers.filter(node=>node.kind==="endpoint").length;
   $("counts").textContent=(model.routers.length-endpoints)+" 台路由器 · "+endpoints+" 个端点 · "+model.links.length+" 条有向链路";
@@ -585,7 +590,7 @@ function render(){
     node.setAttribute("aria-label",nodeKind(router)+" "+router.id);
     node.title=nodeKind(router)+" "+router.id;
     node.setAttribute("aria-pressed",router.id===selected);
-    let drag=null, moved=false;
+    let drag=null, moved=false,frame;
     const grip=document.createElement("span");
     if(!connecting){
       grip.className="resize-grip";grip.title="拖动调整宽高，双击恢复默认大小";
@@ -599,42 +604,58 @@ function render(){
       const resize=event.target===grip;
       moved=resize;
       const {x,y,w,h}=nodeBox(router,stage.clientWidth,stage.clientHeight);
-      drag={x:event.clientX,y:event.clientY,resize,w,h,left:x-w/2,top:y-h/2};
+      drag={x:event.clientX,y:event.clientY,tx,ty,resize,w,h,left:x-w/2,top:y-h/2};
       event.target.setPointerCapture(event.pointerId);
     };
     node.onpointermove=event=>{
       if(!drag) return;
-      const dx=(event.clientX-drag.x)/zoom,dy=(event.clientY-drag.y)/zoom;
+      cancelAnimationFrame(frame);
+      const dx=(event.clientX-drag.x+drag.tx-tx)/zoom,dy=(event.clientY-drag.y+drag.ty-ty)/zoom;
       if(!moved&&Math.hypot(dx,dy)<4) return;
       moved=true;
       if(drag.resize){
-        router.width=Math.max(48,Math.round(Math.min(300,stage.clientWidth-drag.left,drag.w+dx)));
-        router.height=Math.max(38,Math.round(Math.min(240,stage.clientHeight-drag.top,drag.h+dy)));
+        router.width=Math.max(48,Math.round(Math.min(300,drag.w+dx)));
+        router.height=Math.max(38,Math.round(Math.min(240,drag.h+dy)));
       }
       const x=drag.left+(drag.resize?router.width/2:drag.w/2+dx);
       const y=drag.top+(drag.resize?router.height/2:drag.h/2+dy);
       const unit=$("snap").checked&&!event.altKey&&!drag.resize?20:1;
-      setPosition(router,Math.round((x-24)/unit)*unit,Math.round((619-y)/unit)*unit);
+      const px=drag.resize?x:Math.max((32-tx)/zoom+drag.w/2,Math.min(x,(viewport.clientWidth-tx)/zoom-drag.w/2));
+      const py=drag.resize?y:Math.max((22-ty)/zoom+drag.h/2,Math.min(y,(viewport.clientHeight-ty)/zoom-drag.h/2));
+      setPosition(router,Math.round((px-24)/unit)*unit,Math.round((619-py)/unit)*unit);
       if(router.id===selected){$("gridX").value=router.gridX;$("gridY").value=router.gridY;}
       positionNode(node,router);
+      expandSheet();
       drawWires();
+      if(!drag.resize){
+        const r=viewport.getBoundingClientRect();
+        const speed=(pos,lo,hi)=>Math.max(-14,Math.min(14,(Math.max(0,lo+40-pos)-Math.max(0,pos-hi+40))*.3));
+        const vx=speed(event.clientX,r.left+32,r.right),vy=speed(event.clientY,r.top+22,r.bottom);
+        if((vx&&Math.abs(router.gridX)<65535)||(vy&&Math.abs(router.gridY)<65535))frame=requestAnimationFrame(()=>{
+          if(!drag)return;
+          fitting=false;tx+=vx;ty+=vy;paintSheet();node.onpointermove(event);
+        });
+      }
     };
-    node.onpointerup=node.onpointercancel=()=>{drag=null;if(moved)persist();};
+    node.onpointerup=node.onpointercancel=node.onlostpointercapture=()=>{if(!drag)return;cancelAnimationFrame(frame);drag=null;if(moved)persist();};
     $("nodes").append(node);
   }
   drawWires();
   renderDetails();
 }
 const coords=document.createElement("section");
-coords.innerHTML='<h2>画布坐标</h2><div class="cols"><label class="field">X（0–1000）<input type="number" min="0" max="1000" id="gridX" required></label><label class="field">Y（0–600）<input type="number" min="0" max="600" id="gridY" required></label></div><p class="hint">左下角为原点，向右为 +X，向上为 +Y。输入后按回车或离开输入框，路由坐标同步更新。</p>';
+coords.innerHTML='<h2>画布坐标</h2><div class="cols"><label class="field">X<input type="number" min="-65535" max="65535" id="gridX" required></label><label class="field">Y<input type="number" min="-65535" max="65535" id="gridY" required></label></div><p class="hint">靠近视口边缘自动平移，越过纸张边界自动扩页。原点固定在初始页左下角。</p>';
 $("details").prepend(coords);
 for(const field of ["gridX","gridY"])$(field).onchange=()=>{
   const n=routerAt(selected),input=$(field);
   if(!n)return;
-  if(!input.checkValidity()){input.value=n[field];say("请输入 0–"+input.max+" 的整数");return;}
+  if(!input.checkValidity()){input.value=n[field];say("请输入 -65535 到 65535 的整数");return;}
   n[field]=input.valueAsNumber;setPosition(n,n.gridX,n.gridY);
   positionNode([...$("nodes").children].find(el=>el.dataset.router===selected),n);
-  persist();drawWires();say(n.id+" 已移动到 ("+n.gridX+", "+n.gridY+")");
+  expandSheet();persist();drawWires();
+  const sx=tx+(24+n.gridX)*zoom,sy=ty+(619-n.gridY)*zoom;
+  if(sx<32||sx>viewport.clientWidth||sy<22||sy>viewport.clientHeight){fitting=false;tx+=viewport.clientWidth/2-sx;ty+=viewport.clientHeight/2-sy;paintSheet();}
+  say(n.id+" 已移动到 ("+n.gridX+", "+n.gridY+")");
 };
 for(const field of ["gridX","gridY"])$(field).onkeydown=e=>{if(e.key==="Enter")e.target.blur();};
 function renderDetails(){
@@ -861,7 +882,7 @@ $("link-vc-add").onclick=()=>{
 $("link-vc-id").onkeydown=$("link-vc-depth").onkeydown=$("link-vc-note").onkeydown=event=>{
   if(event.key==="Enter"){event.preventDefault();$("link-vc-add").click();}
 };
-function replace(next){model=next; selected=model.routers[0]?.id;connecting=false;sourceId=undefined;persist();render();}
+function replace(next){model=next; selected=model.routers[0]?.id;connecting=false;sourceId=undefined;persist();render();fitSheet();}
 $("mesh").onclick=()=>{
   const cols=$("cols").valueAsNumber,rows=$("rows").valueAsNumber;
   if(!int(rows,1,6)||!int(cols,1,6)){say("行和列须为 1–6 的整数");return;}
@@ -918,6 +939,20 @@ const ruler=document.createElement("canvas");viewport.append(ruler);
 stage.classList.add("grid");
 $("grid").onchange=()=>stage.classList.toggle("grid",$("grid").checked);
 let zoom=1,previousWide=false,tx=0,ty=0,fitting=true,space=false,pan=null;
+let paperModel,leftPage,rightPage,topPage,bottomPage;
+function expandSheet(){
+  if(paperModel!==model){
+    paperModel=model;leftPage=bottomPage=0;rightPage=1000;topPage=600;fitting=true;
+  }
+  for(const n of model.routers){
+    const dx=((n.width??48)-48)/2,dy=((n.height??38)-38)/2;
+    leftPage=Math.min(leftPage,1000*Math.floor((n.gridX-dx)/1000));
+    rightPage=Math.max(rightPage,1000*Math.ceil((n.gridX+dx)/1000));
+    bottomPage=Math.min(bottomPage,600*Math.floor((n.gridY-dy)/600));
+    topPage=Math.max(topPage,600*Math.ceil((n.gridY+dy)/600));
+  }
+  stage.style.setProperty("--paper-inset",[600-topPage,1000-rightPage,bottomPage,leftPage].map(v=>v+"px").join(" "));
+}
 function paintSheet(){
   stage.style.transform="translate("+tx+"px,"+ty+"px) scale("+zoom+")";
   $("percent").textContent=Math.round(zoom*100)+"%";$("scale").value=zoom*100;
@@ -928,17 +963,19 @@ function paintSheet(){
   const c=ruler.getContext("2d");c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);
   c.fillStyle="#f8fafc";c.fillRect(0,0,w,22);c.fillRect(0,0,32,h);
   c.font="10px system-ui";c.fillStyle="#456078";c.textAlign="center";
-  const step=zoom<.4?200:zoom<.9?100:zoom<2?50:20;
-  for(let n=0;n<=1000;n+=step/5){
+  const step=zoom<.1?Math.ceil(50/zoom/100)*100:zoom<.4?200:zoom<.9?100:zoom<2?50:20;
+  for(let n=Math.floor(Math.min(-tx/zoom-24,619+(ty-h)/zoom)/step)*step;n<=Math.max((w-tx)/zoom-24,619+ty/zoom);n+=step/5){
     const x=tx+(24+n)*zoom,y=ty+(619-n)*zoom,major=n%step===0;
     if(x>32){c.fillRect(x,major?14:18,1,major?8:4);if(major)c.fillText(n,x,11);}
-    if(y>22&&n<=600){c.fillRect(major?24:28,y,major?8:4,1);if(major)c.fillText(n,12,y+3);}
+    if(y>22&&y<h){c.fillRect(major?24:28,y,major?8:4,1);if(major)c.fillText(n,12,y+3);}
   }
+  drawWires();
 }
 function fitSheet(){
   fitting=true;
-  zoom=Math.max(.1,Math.min(4,(viewport.clientWidth-60)/1048,(viewport.clientHeight-50)/638));
-  tx=(viewport.clientWidth+32-1048*zoom)/2;ty=(viewport.clientHeight+22-638*zoom)/2;
+  const w=rightPage-leftPage+48,h=topPage-bottomPage+38;
+  zoom=Math.max(.001,Math.min(4,(viewport.clientWidth-60)/w,(viewport.clientHeight-50)/h));
+  tx=(viewport.clientWidth+32-w*zoom)/2-leftPage*zoom;ty=(viewport.clientHeight+22-h*zoom)/2+(topPage-600)*zoom;
   paintSheet();drawWires();
 }
 function magnify(value,x=viewport.clientWidth/2,y=viewport.clientHeight/2){
@@ -970,7 +1007,7 @@ viewport.addEventListener("pointerdown",e=>{
 viewport.addEventListener("pointermove",e=>{
   if(pan){fitting=false;tx=e.clientX-pan.x;ty=e.clientY-pan.y;paintSheet();}
   const r=stage.getBoundingClientRect(),x=Math.round((e.clientX-r.left)/zoom-24),y=Math.round(619-(e.clientY-r.top)/zoom);
-  $("pointer-xy").textContent=x>=0&&x<=1000&&y>=0&&y<=600?"X "+x+"　Y "+y:"X —　Y —";
+  $("pointer-xy").textContent="X "+x+"　Y "+y;
 });
 viewport.addEventListener("lostpointercapture",()=>{pan=null;viewport.classList.remove("pan");});
 new ResizeObserver(()=>fitting?fitSheet():paintSheet()).observe(viewport);
