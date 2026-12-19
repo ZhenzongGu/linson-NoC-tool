@@ -134,10 +134,10 @@
    });
    if(standard&&!inspecting){
      props.textContent=node.program?"按路由程序显示候选输出，运行时由数据包和状态决定。":node.strictMappings?"仅使用手动转换，未配置的输入不转发。":"已配置的输入按转换表转发，其余单通道输入自动转发到非回转输出。";
-     for(const p of g.parts.filter(p=>p.type==="Buffer")){
+     for(const p of g.parts.filter(p=>p.type==="FIFO")){
        const row=document.createElement("div");
        const explicit=node.vc_mappings?.some(r=>r.from_link===p.link&&r.in_vc===p.vc);
-       const dest=g.wires.filter(w=>g.parts[w[0]]===p).map(w=>g.parts[g.wires.find(e=>e[0]===w[1])[1]].link);
+       const dest=g.wires.filter(w=>g.parts[w[0]]===p).map(w=>label(g.parts[g.wires.find(e=>e[0]===w[1])[1]]));
        row.textContent=label(p)+" · "+(node.program?"程序":explicit?"手动":dest.length?"自动":"未配置")+" → "+(dest.join("、")||"无");
        props.append(row);
      }
