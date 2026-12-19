@@ -249,8 +249,7 @@ function validate(model){
     if(!router||!validId(router.id)||routers.has(router.id)||
        ![router.x,router.y].every(n=>Number.isFinite(n)&&n>=.06&&n<=.94))throw Error("路由器编号或位置无效");
     router.kind??="router";
-    router.gridX??=0;router.gridY??=0;
-    if(!int(router.gridX,0,65535)||!int(router.gridY,0,65535))throw Error("节点逻辑坐标须为 0–65535 的整数");
+    syncPosition(router);
     if(router.program!==undefined&&(router.kind!=="router"||typeof router.program!=="string"||router.program.length>8192))throw Error("路由程序无效或超过 8192 字符");
     if((router.width!==undefined&&(!Number.isInteger(router.width)||router.width<48||router.width>300))||
        (router.height!==undefined&&(!Number.isInteger(router.height)||router.height<38||router.height>240)))throw Error("节点尺寸无效");
@@ -341,6 +340,18 @@ function validPattern(t){
   return (["periodic","random","burst"].includes(t.pattern)&&int(t.pace,1,t.pattern==="random"?100:1000000)&&
     int(t.burst,1,1000000)&&int(t.packets,1,1000000)&&int(t.length,1,4096));
 }
+// Persist the original normalized screen coordinates for older JSON readers.
+function syncPosition(n){
+  n.gridX=Math.round(1000*(n.x-.06)/.88);
+  n.gridY=Math.round(600*(.94-n.y)/.88);
+  setPosition(n,n.gridX,n.gridY);
+}
+function setPosition(n,x,y){
+  n.gridX=Math.min(1000,Math.max(0,Math.round(x)));
+  n.gridY=Math.min(600,Math.max(0,Math.round(y)));
+  n.x=Number((.06+.88*n.gridX/1000).toFixed(9));
+  n.y=Number((.94-.88*n.gridY/600).toFixed(9));
+}
 function mesh(cols, rows) {
   const result = { schema_version:3, routers:[], links:[] };
   const at = (x,y) => result.routers[y*cols+x];
@@ -348,6 +359,7 @@ function mesh(cols, rows) {
     id:"R"+(y*cols+x), kind:"router",gridX:x,gridY:y, x:cols===1?.5:.14+.72*x/(cols-1),
     y:rows===1?.5:.16+.68*y/(rows-1)
   });
+  result.routers.forEach(syncPosition);
   function pair(a,b) { addLink(result,a,b); addLink(result,b,a); }
   for(let y=0;y<rows;y++) for(let x=0;x<cols;x++){
     if(x+1<cols) pair(at(x,y),at(x+1,y));
@@ -397,8 +409,8 @@ function persist(){ try{sessionStorage.setItem(storageKey,JSON.stringify(model))
 const blockedLinks=new Set();
 function nodeBox(router,width,height){
   const w=Math.min(router.width??48,width),h=Math.min(router.height??38,height);
-  const x=Math.max(w/2,Math.min(width-w/2,router.x*width));
-  const y=Math.max(h/2,Math.min(height-h/2,router.y*height));
+  const x=Math.max(w/2,Math.min(width-w/2,24+router.gridX*(width-48)/1000));
+  const y=Math.max(h/2,Math.min(height-h/2,height-19-router.gridY*(height-38)/600));
   return {x,y,w,h};
 }
 function positionNode(node,router){
@@ -573,8 +585,8 @@ function render(){
       }
       const x=drag.left+(drag.resize?router.width/2:drag.w/2+dx);
       const y=drag.top+(drag.resize?router.height/2:drag.h/2+dy);
-      router.x=Math.min(.94,Math.max(.06,x/stage.clientWidth));
-      router.y=Math.min(.94,Math.max(.06,y/stage.clientHeight));
+      setPosition(router,(x-24)*1000/Math.max(1,stage.clientWidth-48),(stage.clientHeight-19-y)*600/Math.max(1,stage.clientHeight-38));
+      if(router.id===selected){$("gridX").value=router.gridX;$("gridY").value=router.gridY;}
       positionNode(node,router);
       drawWires();
     };
@@ -585,14 +597,17 @@ function render(){
   renderDetails();
 }
 const coords=document.createElement("section");
-coords.innerHTML='<h2>逻辑坐标</h2><div class="cols"><label class="field">X<input type="number" min="0" max="65535" id="gridX" required></label><label class="field">Y<input type="number" min="0" max="65535" id="gridY" required></label></div><p class="hint">拖动不改变坐标。端点可与接入路由器共用坐标。</p>';
+coords.innerHTML='<h2>画布坐标</h2><div class="cols"><label class="field">X（0–1000）<input type="number" min="0" max="1000" id="gridX" required></label><label class="field">Y（0–600）<input type="number" min="0" max="600" id="gridY" required></label></div><p class="hint">左下角为原点，向右为 +X，向上为 +Y。输入后按回车或离开输入框，路由坐标同步更新。</p>';
 $("details").prepend(coords);
 for(const field of ["gridX","gridY"])$(field).onchange=()=>{
   const n=routerAt(selected),input=$(field);
   if(!n)return;
-  if(!input.checkValidity()){input.value=n[field]??0;say("坐标须为 0–65535 的整数");return;}
-  n[field]=input.valueAsNumber;persist();say(n.id+" 逻辑坐标已更新");
+  if(!input.checkValidity()){input.value=n[field];say("请输入 0–"+input.max+" 的整数");return;}
+  n[field]=input.valueAsNumber;setPosition(n,n.gridX,n.gridY);
+  positionNode([...$("nodes").children].find(el=>el.dataset.router===selected),n);
+  persist();drawWires();say(n.id+" 已移动到 ("+n.gridX+", "+n.gridY+")");
 };
+for(const field of ["gridX","gridY"])$(field).onkeydown=e=>{if(e.key==="Enter")e.target.blur();};
 function renderDetails(){
   for(const field of ["gridX","gridY"])$(field).value=routerAt(selected)?.[field]??0;
   window.dispatchEvent(new Event("node-selection"));
@@ -833,6 +848,7 @@ function addNode(kind){
   while(slot<64&&model.routers.some(router=>Math.hypot(router.x-(.12+(slot%8)*.106),router.y-(.12+Math.floor(slot/8)*.106))<.06))slot++;
   if(slot===64)slot=model.routers.length;
   model.routers.push({id,kind,gridX:0,gridY:0,x:.12+(slot%8)*.106,y:.12+Math.floor(slot/8)*.106});
+  syncPosition(model.routers.at(-1));
   selected=id;persist();render();say("已添加 "+id);
 }
 $("add").onclick=()=>addNode("router");

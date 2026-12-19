@@ -18,4 +18,4 @@ kernel.hpp 为仿真核心，model.hpp 负责脚本解析、VC 路由和流量�
 
 ## 坐标路由
 
-node.x、node.y 表示当前路由器，pkt.src.x、pkt.src.y 表示源端点，pkt.dst.x、pkt.dst.y 表示目的端点。新建 Mesh 左上角为 (0,0)，向右和向下递增。手动添加及旧配置缺失坐标时默认 (0,0)。在侧栏编辑 gridX、gridY，范围 0–65535。拖动不改变逻辑坐标。
+node.x、node.y 为当前路由器坐标，pkt.src.x、pkt.src.y 和 pkt.dst.x、pkt.dst.y 分别为源和目的端点坐标。画布左下角为 (0,0)，向右 X 增至 1000，向上 Y 增至 600。拖动或在侧栏输入均会更新路由坐标。旧 JSON 按画布位置重新计算坐标。
