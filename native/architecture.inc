@@ -3,7 +3,7 @@
  function sync(){
    const r=routerAt(selected),active=r?.architecture?.enabled;
    entry.hidden=r?.kind!=="router";
-   entry.textContent="内部结构 · "+(active?"自定义":"默认");
+   entry.textContent="内部结构 · "+(active?"自定义":r?.architecture?.parts?.length?"默认（有草稿）":"默认");
    $("program-open").disabled=!!active;$("edit-mappings").disabled=!!active;
  }
  window.addEventListener("node-selection",sync);sync();
@@ -120,7 +120,9 @@
        moved=true;p.x=Math.min(right-132,Math.max(140,e.clientX-d[0]));p.y=Math.min(height-65,Math.max(4,e.clientY-d[1]));place();lines();};
      b.onlostpointercapture=()=>d=null;
    });
-   if(inspecting){msg("点击输入缓冲、FIFO、Register 或带寄存槽的合并组件查看内容。");return;}
+   if(inspecting){
+     msg(!g.enabled&&node.architecture?.parts?.length?"当前仿真使用默认路由器。图中的自定义结构仅为草稿，启用后需重新运行才能查看其队列。":"点击输入缓冲、FIFO、Register 或带寄存槽的合并组件查看内容。");return;
+   }
    msg(from>=0?"点击目标组件完成连接。":"拖动组件布局，选中后点击「从这里连线」。自定义模式使用定向端点流量，替代该节点的路由程序及转换表。");
    const p=g.parts[pick];if(!p){props.textContent="固定端口由外部链路和 VC 生成。模板连接所有输入与输出，每个共享输出独立轮询仲裁。手动接线时未使用的端口不转发。";return;}
    const title=document.createElement("b");title.textContent=name(pick);props.append(title);
@@ -130,7 +132,7 @@
    }
    if(p.type==="FIFO"){
      const input=document.createElement("input");input.type="number";input.min=1;input.max=4096;input.value=p.depth;
-     input.oninput=()=>{p.depth=input.valueAsNumber;paper.querySelector(".picked small").textContent="深度 "+input.value;};props.append("深度（Flit）",input);
+     input.oninput=()=>{mode.value="custom";p.depth=input.valueAsNumber;paper.querySelector(".picked small").textContent="深度 "+input.value;};props.append("深度（Flit）",input);
    }
    if(p.type!=="Output")button(props,from<0?"从这里连线":"取消连线",()=>{from=from<0?pick:-1;draw();});
    for(const w of g.wires)if(w.includes(pick))button(props,"断开 #"+(w[0]+1)+" → #"+(w[1]+1),()=>{g.wires=g.wires.filter(v=>v!==w);draw();});
@@ -176,11 +178,17 @@
    msg("已连接 "+m+" 个输入和 "+n+" 个输出，共 "+(before?m:m*n)+" 个 FIFO。保存后生效。");
  };
  const edit=button($("arch-cancel").parentElement,"编辑结构",()=>{dialog.close();openGraph(node,false);});
+ const enable=button($("arch-cancel").parentElement,"启用此结构",()=>{
+   if(!confirm("启用后将重置当前仿真。请使用端点流量重新运行。确定启用？"))return;
+   mode.value="custom";$("arch-save").onclick();
+ });
  function openGraph(router,read){
    node=router;inspecting=read;
    if(read)window.bufferView.pause();
    dialog.classList.toggle("inspecting",read);edit.hidden=!read;$("arch-cancel").textContent=read?"关闭":"取消";
-   populate(JSON.parse(JSON.stringify((!read||node.architecture?.enabled)&&node.architecture||{parts:[],wires:[]})));
+   populate(JSON.parse(JSON.stringify(node.architecture||{parts:[],wires:[]})));
+   enable.hidden=!(read&&!g.enabled&&node.architecture?.parts?.length);
+   paper.parentElement.scrollTo(0,0);
    mode.value=g.enabled?"custom":"default";pick=from=-1;$("arch-title").textContent=node.id+" 内部结构";draw();dialog.showModal();
  }
  window.openStorage=router=>openGraph(router,true);
@@ -190,11 +198,12 @@
    g.enabled=mode.value==="custom";
    const used=new Set(g.wires.flat());
    const target=node,copy=JSON.parse(JSON.stringify(subset(g,(p,i)=>!fixed(p)||used.has(i))));
+   if(!copy.enabled&&copy.parts.length&&!confirm("当前为默认路由器。仅保存草稿，内部 FIFO 和连线不会参与仿真。确定只保存草稿？取消后可选择自定义内部结构。"))return;
    if(copy.parts.length>64)return msg("已接线端口与内部组件合计不能超过 64 个");
    try{
      if(copy.enabled)await request("/check",{model,id:target.id,graph:copy});
      if(node!==target||!dialog.open)return;
-     target.architecture=copy;persist();renderDetails();dialog.close();say("已保存 "+target.id+" 内部结构");
+     target.architecture=copy;persist();renderDetails();dialog.close();say(target.id+(copy.enabled?" 已启用自定义结构，请按端点流量运行":" 使用默认路由器，自定义结构未启用"));
    }catch(e){msg(e.message);}
  };
 })();
