@@ -22,6 +22,14 @@ assert post("/run",session=b["session"])["stats"][0][0]==2
 post("/close",session=b["session"])
 print(a)
 assert a["states"]==[1] and a["flows"]==[[5,5]] and [r[2] for r in a["stats"][1:]]==[10,6,4]
+routers[0].update(gridX=1,gridY=2)
+routers[1].update(gridX=3,gridY=4,program='if (pkt.src.x < node.x && pkt.src.y < node.y && pkt.dst.x > node.x && pkt.dst.y == node.y) return Route("L1", single);\nreturn Route("L2", single);')
+for x,y,expected in [(5,4,[10,0]),(3,6,[0,10])]:
+    routers[2].update(gridX=x,gridY=y)
+    a=post("/run",model=m,settings=[40,1,0],source="@traffic")
+    for _ in range(39):a=post("/run",session=a["session"])
+    assert [row[2] for row in a["stats"][2:]]==expected and a["flows"]==[[5,5]]
+    print("Coordinates",x,y,expected)
 routers[1].pop("program")
 routers[1]["vc_mappings"]=[dict(from_link="L0",in_vc=0,to_link="L1",out_vc=None)]
 a=post("/run",model=m,settings=[12,2,6],source="")

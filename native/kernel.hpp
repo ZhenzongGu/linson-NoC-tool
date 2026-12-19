@@ -26,6 +26,7 @@ static constexpr int MaxOps=16384;
 struct Op {int node,kind,a,b,c,d;};
 Op ops[MaxOps];
 int beginOp[65],endOp[65],pc, nodeOf[Channels], vcOf[Channels], reg[512];
+int xy[64][2];
 int flag[MaxFlows],src[MaxFlows],dst[MaxFlows],nextIndex[Channels],nNext;
 struct Next {int flow,out,prev;};
 Next routes[MaxHops+1];
@@ -37,6 +38,9 @@ int readArg(int type,int arg,int i,int f,int id){
       case 4:return id;case 5:return flows[f].length;case 6:return q[i].link;
       case 7:return vcOf[i];case 8:return tick;case 9:return reg[arg];
       case 10:return q[arg].capacity-q[arg].used;case 11:return available(arg);
+      case 12:return xy[nodeOf[i]-1][arg];
+      case 13:return xy[src[f]][arg];
+      case 14:return xy[dst[f]][arg];
       default:return arg;
     }
 }

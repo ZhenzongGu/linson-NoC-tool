@@ -68,6 +68,11 @@ struct Run {
                 static const vector<string> fields={"","pkt.flag","pkt.src","pkt.dst","pkt.id","pkt.length","input.link","input.vc","cycle"};
                 auto it=find(fields.begin(),fields.end(),s);
                 if(it!=fields.end())return {int(it-fields.begin()),0};
+                static const map<string,pair<int,int>> coords={
+                    {"node.x",{12,0}},{"node.y",{12,1}},
+                    {"pkt.src.x",{13,0}},{"pkt.src.y",{13,1}},
+                    {"pkt.dst.x",{14,0}},{"pkt.dst.y",{14,1}}};
+                if(coords.count(s))return coords.at(s);
                 if(s=="single"||s=="null")return {0,-1};
                 if(vars.count(s))return {9,vars.at(s)};
                 if(s=="credit"||s=="ready")return {s=="credit"?10:11,port()};
@@ -115,6 +120,8 @@ struct Run {
         for(auto& n:ns){
             string id=n.at("id");require(id.size()<=32&&!nodes.count(id));
             nodes.emplace(id,nodes.size());
+            k.xy[nodes.at(id)][0]=num(n.value("gridX",0),0,65535);
+            k.xy[nodes.at(id)][1]=num(n.value("gridY",0),0,65535);
             if(n.at("kind")=="endpoint")endpoints.insert(id);
         }
         for(auto& l:ls){

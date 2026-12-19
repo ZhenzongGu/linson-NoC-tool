@@ -249,6 +249,8 @@ function validate(model){
     if(!router||!validId(router.id)||routers.has(router.id)||
        ![router.x,router.y].every(n=>Number.isFinite(n)&&n>=.06&&n<=.94))throw Error("路由器编号或位置无效");
     router.kind??="router";
+    router.gridX??=0;router.gridY??=0;
+    if(!int(router.gridX,0,65535)||!int(router.gridY,0,65535))throw Error("节点逻辑坐标须为 0–65535 的整数");
     if(router.program!==undefined&&(router.kind!=="router"||typeof router.program!=="string"||router.program.length>8192))throw Error("路由程序无效或超过 8192 字符");
     if((router.width!==undefined&&(!Number.isInteger(router.width)||router.width<48||router.width>300))||
        (router.height!==undefined&&(!Number.isInteger(router.height)||router.height<38||router.height>240)))throw Error("节点尺寸无效");
@@ -343,7 +345,7 @@ function mesh(cols, rows) {
   const result = { schema_version:3, routers:[], links:[] };
   const at = (x,y) => result.routers[y*cols+x];
   for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) result.routers.push({
-    id:"R"+(y*cols+x), kind:"router", x:cols===1?.5:.14+.72*x/(cols-1),
+    id:"R"+(y*cols+x), kind:"router",gridX:x,gridY:y, x:cols===1?.5:.14+.72*x/(cols-1),
     y:rows===1?.5:.16+.68*y/(rows-1)
   });
   function pair(a,b) { addLink(result,a,b); addLink(result,b,a); }
@@ -582,7 +584,17 @@ function render(){
   drawWires();
   renderDetails();
 }
+const coords=document.createElement("section");
+coords.innerHTML='<h2>逻辑坐标</h2><div class="cols"><label class="field">X<input type="number" min="0" max="65535" id="gridX" required></label><label class="field">Y<input type="number" min="0" max="65535" id="gridY" required></label></div><p class="hint">拖动不改变坐标。端点可与接入路由器共用坐标。</p>';
+$("details").prepend(coords);
+for(const field of ["gridX","gridY"])$(field).onchange=()=>{
+  const n=routerAt(selected),input=$(field);
+  if(!n)return;
+  if(!input.checkValidity()){input.value=n[field]??0;say("坐标须为 0–65535 的整数");return;}
+  n[field]=input.valueAsNumber;persist();say(n.id+" 逻辑坐标已更新");
+};
 function renderDetails(){
+  for(const field of ["gridX","gridY"])$(field).value=routerAt(selected)?.[field]??0;
   window.dispatchEvent(new Event("node-selection"));
   const router=routerAt(selected);
   $("details").hidden=!router;$("empty").hidden=!!router;$("remove").disabled=!router;
@@ -820,7 +832,7 @@ function addNode(kind){
   let slot=0;
   while(slot<64&&model.routers.some(router=>Math.hypot(router.x-(.12+(slot%8)*.106),router.y-(.12+Math.floor(slot/8)*.106))<.06))slot++;
   if(slot===64)slot=model.routers.length;
-  model.routers.push({id,kind,x:.12+(slot%8)*.106,y:.12+Math.floor(slot/8)*.106});
+  model.routers.push({id,kind,gridX:0,gridY:0,x:.12+(slot%8)*.106,y:.12+Math.floor(slot/8)*.106});
   selected=id;persist();render();say("已添加 "+id);
 }
 $("add").onclick=()=>addNode("router");
@@ -859,6 +871,7 @@ render();
 <label class="field">路由模式<select id="program-mode"><option value="table">默认转换表</option><option value="custom">自定义程序 · 按端点流量</option></select></label>
 <div id="program-ports" class="hint"></div>
 <div class="actions"><button id="program-ping">填入 Ping-Pong</button><button id="program-credit">按 Credit 选择</button></div>
+<p class="hint">逻辑坐标：当前 node.x / node.y，源 pkt.src.x / pkt.src.y，目的 pkt.dst.x / pkt.dst.y。示例：<code>if (pkt.dst.x &gt; node.x) return Route("L1", single);</code></p>
 <textarea id="program-text" aria-label="路由程序" rows="10" maxlength="8192" spellcheck="false"></textarea>
 <p class="hint">每行一条指令，首个命中的 return 决定下一跳。无匹配时等待。on_grant 只在包头成功转发时执行。切回默认转换表并保存会清除程序。</p>
 <details><summary>语法与可用变量</summary><p class="hint">可读取 pkt.flag、pkt.src、pkt.dst、pkt.id、pkt.length、input.link、input.vc、cycle、state.变量。节点和链路名加双引号，单通道写 single。支持 credit("L1", 0)、ready("L1", 0)、整数比较、按位 &amp; 和逻辑 &amp;&amp;。状态更新支持 =、+=、^= 和整数常量。</p></details>
