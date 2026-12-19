@@ -544,11 +544,14 @@ function layoutLinks(nodes,links,width,height){
   return result;
 }
 let wireLayout=new Map();
+let wireLabels=[];
 function wireAt(event){
   if(event.target.closest(".node")||connecting)return;
   const rect=stage.getBoundingClientRect();
   const x=(event.clientX-rect.left)/zoom,y=(event.clientY-rect.top)/zoom;
   let closest, distance=10;
+  for(const box of wireLabels)
+    if(Math.abs(x*zoom-box.x)<=box.r&&Math.abs(y*zoom-box.y)<=8)return box.link;
   for(const [link,g] of wireLayout){
     const dx=g.x2-g.x1,dy=g.y2-g.y1;
     const t=Math.max(0,Math.min(1,((x-g.x1)*dx+(y-g.y1)*dy)/(dx*dx+dy*dy)));
@@ -603,6 +606,31 @@ function drawWires(){
     const half=size*.52;
     ctx.lineTo(x2-ux*size-uy*half,y2-uy*size+ux*half);
     ctx.lineTo(x2-ux*size+uy*half,y2-uy*size-ux*half);ctx.closePath();ctx.fill();
+  }
+  // Keep label size and hit areas in screen pixels, independent of canvas zoom.
+  wireLabels=[];
+  ctx.setTransform(ratio,0,0,ratio,ratio*tx,ratio*ty);
+  ctx.font="600 12px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.setLineDash([]);ctx.lineWidth=1;
+  for(const link of model.links){
+    const g=wireLayout.get(link);
+    if(!g)continue;
+    const r=Math.ceil(ctx.measureText(link.id).width/2)+5;
+    let x,y;
+    for(const t of [.38,.62,.24,.76,.5]){
+      x=(g.x1+(g.x2-g.x1)*t)*zoom;y=(g.y1+(g.y2-g.y1)*t)*zoom;
+      if(!wireLabels.some(b=>Math.abs(b.x-x)<r+b.r+2&&Math.abs(b.y-y)<18))break;
+    }
+    wireLabels.push({link,x,y,r});
+  }
+  for(const {link,x,y,r} of wireLabels){
+    const active=hoveredLink===link;
+    const dim=hoveredLink||(selected&&!related(link));
+    ctx.globalAlpha=blockedLinks.has(link.id)||active||!dim ? 1 : 0.42;
+    const color=blockedLinks.has(link.id)?"#bd3221":link.to===selected?"#235fc7":link.from===selected?"#ac4a12":"#385675";
+    ctx.fillStyle=active?color:"#fff";ctx.strokeStyle=active||related(link)?color:"#bccddd";
+    ctx.beginPath();ctx.roundRect(x-r,y-8,r*2,16,5);ctx.fill();ctx.stroke();
+    ctx.fillStyle=active?"white":color;ctx.fillText(link.id,x,y);
   }
 }
 function selectRouter(router){
@@ -1136,6 +1164,33 @@ render();
 <p class="hint">每行一条，按顺序取第一个匹配结果。可判断 input.vc == 编号或 single，返回 true、false 或 cycle % 周期 == 余数。未匹配时暂停消费。</p></div>
 <p class="hint" id="rx-note"></p><div role="alert" id="rx-error" class="danger"></div>
 <button class="primary" id="rx-save">保存接收策略</button></div></dialog>
+<style>
+dialog>.bar{cursor:move;touch-action:none;user-select:none;position:sticky;top:0;background:white;z-index:5}
+dialog[data-moved]{margin:0;inset:auto;left:var(--dx);top:var(--dy)}
+</style>
+<script>
+(()=>{
+  function place(d,x,y){
+    d.style.setProperty("--dx",Math.max(0,Math.min(x,innerWidth-d.offsetWidth))+"px");
+    d.style.setProperty("--dy",Math.max(0,Math.min(y,innerHeight-d.offsetHeight))+"px");
+    d.dataset.moved="";
+  }
+  document.addEventListener("pointerdown",e=>{
+    const bar=e.target.closest("dialog>.bar");
+    if(!bar||e.button!==0||!e.isPrimary||e.target.closest("button,input,select,a,form"))return;
+    const d=bar.parentElement,rect=d.getBoundingClientRect();
+    bar.setPointerCapture(e.pointerId);
+    bar.onpointermove=p=>{
+      if(p.pointerId===e.pointerId)place(d,rect.left+p.clientX-e.clientX,rect.top+p.clientY-e.clientY);
+    };
+    bar.onlostpointercapture=()=>{bar.onpointermove=null;};
+  });
+  document.addEventListener("close",e=>{if(e.target instanceof HTMLDialogElement)delete e.target.dataset.moved;},true);
+  window.addEventListener("resize",()=>document.querySelectorAll("dialog[open][data-moved]").forEach(d=>{
+    const r=d.getBoundingClientRect();place(d,r.left,r.top);
+  }));
+})();
+</script>
 <script src="routing.js"></script>
 <script src="traffic.js"></script>
 <script src="simulation.js"></script>
