@@ -9,6 +9,8 @@
     $("fifo-step").disabled=t>=settings[0];
     const raw=snapshot.buffers[watch]||[];
     $("fifo-summary").textContent="周期 "+t+"　占用 "+snapshot.stats[watch+1][0]+" / "+q.cap+" Flit";
+    const link=q.internal?null:byId(q.link);
+    if(link?.flow_control==="credit")$("fifo-summary").textContent+=" · 下游总深度 "+creditDepth(link)+" Flit";
     $("fifo-hint").textContent=plan.flows.length?"按队头到队尾排列。F 为流编号，P 为流内包编号，均从 1 开始。":"全局注入为单 Flit，不指定目的端点或 Flag。";
     if(!raw.length){
       const cell=items.insertRow().insertCell();cell.colSpan=6;
@@ -27,6 +29,7 @@
     items.append(rows);items.closest(".mapping-records").scrollTop=0;
   }
   async function inspect(i){
+    $("fifo-error").textContent="";
     $("fifo-config").hidden=true;
     if(!sim)return;
     pause();watch=i;const ver=++inspectVersion;
@@ -47,14 +50,23 @@
   viewer.onclose=()=>{watch=-1;inspectVersion++;};
   $("fifo-step").onclick=()=>{if(!busy)start(true);};
   window.bufferView={
-    empty(name,depth,save){
+    empty(name,depth,save,link){
+      const locked=link?.flow_control==="credit",input=$("fifo-depth");
+      const warn=()=>{$("fifo-error").textContent="不能直接修改 Credit 下游深度。请双击链路 "+link.id+"，在 VC 表中调整各通道深度。";};
+      $("fifo-error").textContent="";
+      input.readOnly=locked;
+      input.onkeydown=locked?e=>{if(e.key.length===1||["Backspace","Delete","ArrowUp","ArrowDown"].includes(e.key))warn();}:null;
+      input.onpaste=locked?warn:null;
+      input.onclick=locked?warn:null;
+      $("fifo-config").querySelector("button").hidden=locked;
       $("fifo-config").hidden=!save;
       $("fifo-depth").value=depth;
       $("fifo-config").onsubmit=e=>{
-        e.preventDefault();save($("fifo-depth").valueAsNumber);viewer.close();
+        e.preventDefault();if(locked){warn();return;}save(input.valueAsNumber);viewer.close();
       };
       picker.textContent=name;
       $("fifo-summary").textContent="尚未仿真 · 占用 0 / "+depth+" Flit";
+      if(locked)$("fifo-summary").textContent+=" · "+link.id+" 下游总深度 "+creditDepth(link)+" Flit（只读）";
       $("fifo-items").replaceChildren();
       $("fifo-hint").textContent="队列为空。运行或单步后可查看实际数据。";
       $("fifo-step").disabled=true;viewer.showModal();

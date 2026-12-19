@@ -230,6 +230,11 @@ struct Run {
             k.rxPort[idx].policy=nodes.at(b)+1;k.rxPort[idx].seed=12345u+idx;
             bool ready=l.value("flow_control","credit")=="ready_valid";
             auto vs=l.at("vc_ids");require(vs.is_array()&&vs.size()<=64);
+            if(!ready&&l.contains("depth")){
+                int sum=0;
+                for(const auto& v:vs)sum+=num(l.at("vc_depths").at(to_string(num(v,0,65535))),1,4096);
+                require(num(l.at("depth"),0,262144)==sum,id+" 的下游总深度必须等于各 VC 深度之和 "+to_string(sum));
+            }
             if(ready&&vs.empty())vs.push_back(nullptr);
             if(vs.empty())plan["warnings"].push_back(id+" 未配置 VC");
             for(auto& v:vs){

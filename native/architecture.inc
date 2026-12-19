@@ -103,7 +103,7 @@
            if(p.vc===null)link.single_depth=depth;
            else link.vc_depths[p.vc]=depth;
            p.depth=depth;persist();draw();msg("已保存 "+label(p)+" 的 FIFO 深度："+depth+" Flit");
-         });
+         },byId(p.link));
          return;
        }
        if(moved)return;

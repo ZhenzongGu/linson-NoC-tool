@@ -96,6 +96,7 @@ body.focus main>.toolbar{margin-bottom:5px;padding:5px}
 <div class="bar"><h2>缓冲区内容</h2><form method="dialog"><button>关闭</button></form></div>
 <div class="side"><div class="actions"><strong id="fifo-name"></strong><button id="fifo-step" class="primary">单步</button></div>
 <strong id="fifo-summary"></strong>
+<div id="fifo-error" role="alert" style="color:#a4271c"></div>
 <form id="fifo-config" class="actions" hidden><label>FIFO 深度（Flit） <input id="fifo-depth" type="number" required min="1" max="4096"></label><button class="primary">保存深度</button></form>
 <div class="mapping-records"><table><thead><tr><th>队列位置</th><th>包编号</th><th>来源 / VC</th><th>目的 / VC</th><th>Flag</th><th>Flit 序号</th></tr></thead><tbody id="fifo-items"></tbody></table></div>
 <p class="hint" id="fifo-hint"></p></div></dialog>
@@ -244,7 +245,8 @@ function hasChannel(link,id){
   return id===null?isSingleChannel(link):link.vc_ids.includes(id);
 }
 function flowLabel(link){return link.flow_control==="ready_valid"?"Valid/Ready":"Credit";}
-function channelCount(link){return isSingleChannel(link)?"单通道":link.vc_ids.length+" 个 VC";}
+function creditDepth(link){return link.vc_ids.reduce((sum,id)=>sum+link.vc_depths[id],0);}
+function channelCount(link){return isSingleChannel(link)?"单通道":link.vc_ids.length+" 个 VC"+(link.flow_control==="credit"?" · 总深度 "+creditDepth(link):"");}
 function validMapping(router,rule,links){
   const incoming=links.get(rule?.from_link), outgoing=links.get(rule?.to_link);
   return !!(incoming && outgoing && incoming.to===router.id && outgoing.from===router.id &&
@@ -314,12 +316,15 @@ function validate(model){
       throw Error("链路、缓冲深度或 VC 编号无效");
     if(link.vc_depths===undefined&&int(link.depth,1,4096)){
       link.vc_depths=Object.fromEntries(link.vc_ids.map(id=>[id,link.depth]));
+      delete link.depth;
     }
     if(!link.vc_depths||typeof link.vc_depths!=="object"||Array.isArray(link.vc_depths)||
        Object.keys(link.vc_depths).length!==link.vc_ids.length||
        !link.vc_ids.every(id=>Object.hasOwn(link.vc_depths,id)&&int(link.vc_depths[id],1,4096)))
       throw Error("每个 VC 都需要一个 1–4096 flit 的缓冲深度");
     if(link.single_depth!==undefined&&!int(link.single_depth,1,4096))throw Error("单通道 FIFO 深度须为 1–4096 的整数");
+    if((link.flow_control??"credit")==="credit"&&link.depth!==undefined&&link.depth!==creditDepth(link))
+      throw Error(link.id+" 的下游总深度必须等于所有 VC 深度之和："+creditDepth(link));
     delete link.depth;
     link.flow_control??="credit";
     if(!["credit","ready_valid"].includes(link.flow_control))throw Error("未知的链路流控方式");
@@ -867,6 +872,7 @@ function updateLinkFlow(){
   $("ready-scope-field").hidden=editingLink.flow_control!=="ready_valid"||!editingLink.vc_ids.length;
   $("link-ready-scope").value=editingLink.ready_scope??"shared";
   $("link-flow-hint").textContent=isSingleChannel(editingLink)?"Valid/Ready 单通道。若添加 VC，链路会改为使用编号通道。":"";
+  if(editingLink.flow_control==="credit")$("link-flow-hint").textContent="下游 Buffer 总深度："+creditDepth(editingLink)+" Flit（各 VC 深度之和，仅可在下表修改各 VC）";
 }
 $("single-depth").onchange=()=>{
   const input=$("single-depth");
@@ -903,7 +909,7 @@ function drawLinkVCs(){
       if(!int(value,1,4096)){
         depth.value=editingLink.vc_depths[id];$("link-status").textContent="深度须为 1–4096 的整数";return;
       }
-      editingLink.vc_depths[id]=value;persist();$("link-status").textContent="已保存编号 "+id+" 的缓冲深度";
+      editingLink.vc_depths[id]=value;persist();updateLinkFlow();renderDetails();$("link-status").textContent="已保存编号 "+id+" 的缓冲深度";
     };
     row.insertCell().append(depth);
     const note=document.createElement("input");

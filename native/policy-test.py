@@ -22,3 +22,11 @@ r["architecture"]["wires"]=[[0,1]]
 try:run();raise AssertionError("Policy bypass")
 except urllib.error.HTTPError as e:assert "不可达" in json.load(e)["error"]
 print("Policy intersection passed")
+
+r.pop("architecture")
+m["links"][0].update(flow_control="credit",vc_ids=[0,2],vc_depths={"0":4,"2":7},depth=11)
+call(dict(model=m,preview="R"),"/check")
+m["links"][0]["depth"]=12
+try:call(dict(model=m,preview="R"),"/check");raise AssertionError("Invalid Credit depth")
+except urllib.error.HTTPError as e:assert "11" in json.load(e)["error"]
+print("Credit depth passed")
