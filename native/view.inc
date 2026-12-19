@@ -46,6 +46,13 @@
   viewer.onclose=()=>{watch=-1;inspectVersion++;};
   $("fifo-step").onclick=()=>{if(!busy)start(true);};
   window.bufferView={
+    empty(name,depth){
+      picker.textContent=name;
+      $("fifo-summary").textContent="尚未仿真 · 占用 0 / "+depth+" Flit";
+      $("fifo-items").replaceChildren();
+      $("fifo-hint").textContent="队列为空。运行或单步后可查看实际数据。";
+      $("fifo-step").disabled=true;viewer.showModal();
+    },
     active:()=>!!sim,pause,inspect,
     find:(p,id,index)=>plan.queues.findIndex(q=>p.type==="Input"?
       !q.internal&&q.link===p.link&&q.vc===p.vc:

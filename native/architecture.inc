@@ -23,8 +23,8 @@
  #arch.inspecting .palette,#arch.inspecting .props,#arch.inspecting>.actions,#arch.inspecting #arch-save{display:none}
  #arch.inspecting .work{display:block}
  #arch.inspecting .part{cursor:default;opacity:.5}
- #arch.inspecting .part.inspectable{cursor:pointer;opacity:1}
- #arch.inspecting .inspectable:hover{outline:3px solid #28a893}
+ #arch .part.inspectable{cursor:pointer;opacity:1}
+ #arch .inspectable:hover{outline:3px solid #28a893}
  #arch .props select,#arch .props input{width:100%}
  #arch .foot{display:flex;align-items:center;justify-content:space-between;padding:12px;gap:10px}
  #arch .foot button{white-space:nowrap}
@@ -93,9 +93,14 @@
    const svg=paper.querySelector("svg");svg.setAttribute("height",height);svg.setAttribute("width","100%");
    lines();props.replaceChildren();
    g.parts.forEach((p,i)=>{
-     const queue=inspecting&&window.bufferView.active()?window.bufferView.find(p.type==="Buffer"?{...p,type:"Input"}:p,node.id,originalIndex.get(p)):-1;
+     const fifo=standard&&p.type==="FIFO";
+     const queue=(standard?fifo:inspecting)&&window.bufferView.active()?window.bufferView.find(fifo?{...p,type:"Input"}:p,node.id,originalIndex.get(p)):-1;
      const b=button(paper,name(i),()=>{
-       if(inspecting||standard){if(queue>=0){pick=i;draw();window.bufferView.inspect(queue);}return;}
+       if(inspecting||standard){
+         if(queue>=0){pick=i;draw();window.bufferView.inspect(queue);}
+         else if(fifo&&!window.bufferView.active())window.bufferView.empty(node.id+" · FIFO · "+label(p),p.depth);
+         return;
+       }
        if(moved)return;
        if(from>=0&&p.type==="Input"&&from!==i)return msg("输入端口只能作为连线起点。");
        if(from>=0&&from!==i&&!g.wires.some(w=>w[0]===from&&w[1]===i)){g.wires.push([from,i]);mode.value="custom";}
@@ -108,12 +113,12 @@
      if(inspecting||standard){
        if(standard){
          b.style.opacity="1";
-         if(p.type==="Buffer"){
+         if(fifo){
            b.className="part storage";small.textContent=label(p)+" · 深度 "+p.depth;
          }
          if(p.type==="Switch")small.textContent="输出仲裁";
        }
-       if(queue>=0){b.classList.add("inspectable");b.title="查看缓冲区内容";}
+       if(queue>=0||fifo){b.classList.add("inspectable");b.title="查看队列内容";}
        else b.disabled=true;
        return;
      }
@@ -129,10 +134,10 @@
    });
    if(standard&&!inspecting){
      props.textContent="默认结构由输入缓冲和选路规则生成。切换到自定义内部结构可编辑草稿，也可直接使用拆分模板。";
-     msg("默认预览 · Buffer 对应外部输入通道，Switch 表示输出仲裁。");return;
+     msg("点击 FIFO 查看输入队列。Switch 表示输出仲裁。");return;
    }
    if(inspecting){
-     if(standard){msg((node.program?"连线表示程序候选输出，实际路径由程序决定。":"连线表示允许的转发路径。")+"同一物理输出的 VC 共享仲裁，Switch 不额外缓存。"+(window.bufferView.active()?"点击 Buffer 查看队列。":"运行仿真后可查看队列。"));return;}
+     if(standard){msg((node.program?"连线表示程序候选输出，实际路径由程序决定。":"连线表示允许的转发路径。")+"同一物理输出的 VC 共享仲裁，Switch 不额外缓存。点击 FIFO 查看队列。");return;}
      msg(!g.enabled&&node.architecture?.parts?.length?"当前仿真使用默认路由器。图中的自定义结构仅为草稿，启用后需重新运行才能查看其队列。":"点击输入缓冲、FIFO、Register 或带寄存槽的合并组件查看内容。");return;
    }
    msg(from>=0?"点击目标组件完成连接。":"拖动组件布局，选中后点击「从这里连线」。自定义模式使用定向端点流量，替代该节点的路由程序及转换表。");
@@ -224,7 +229,7 @@
      const key=(l,v)=>JSON.stringify([l,v??-1]);
      ports.forEach((p,i)=>{
        const input=i<ni;
-       const j=add(input?"Buffer":"Switch",input?182:480,Math.round(((input?i:i-ni)+.5)*span/(input?ni:no))-8);
+       const j=add(input?"FIFO":"Switch",input?182:480,Math.round(((input?i:i-ni)+.5)*span/(input?ni:no))-8);
        if(input){
          Object.assign(g.parts[j],{link:p.link,vc:p.vc,depth:p.vc===null?1:byId(p.link).vc_depths[p.vc]});
          inputs.set(key(p.link,p.vc),j);g.wires.push([i,j]);
