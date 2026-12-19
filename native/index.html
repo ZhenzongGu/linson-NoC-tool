@@ -281,6 +281,12 @@ function validate(model){
     if(!router||!validId(router.id)||routers.has(router.id)||
        ![router.x,router.y].every(n=>Number.isFinite(n)&&Math.abs(n)<120))throw Error("路由器编号或位置无效");
     router.kind??="router";
+    if(router.architecture!==undefined){
+      const a=router.architecture;
+      if(router.kind!=="router"||!a||!Array.isArray(a.parts)||a.parts.length>64||
+        !a.parts.every(p=>p&&["Input","Output","FIFO","Register","DEMUX","MUX","Arbiter"].includes(p.type)&&Number.isFinite(p.x)&&Number.isFinite(p.y))||
+        !Array.isArray(a.wires)||a.wires.length>256||!a.wires.every(w=>Array.isArray(w)&&w.length===2&&w.every(i=>int(i,0,a.parts.length-1))))throw Error("内部结构无效");
+    }
     syncPosition(router);
     if(router.program!==undefined&&(router.kind!=="router"||typeof router.program!=="string"||router.program.length>8192))throw Error("路由程序无效或超过 8192 字符");
     if((router.width!==undefined&&(!Number.isInteger(router.width)||router.width<48||router.width>300))||

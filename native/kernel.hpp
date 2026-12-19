@@ -2,8 +2,12 @@
 #ifndef __wasm__
 #include <cstdio>
 #endif
+#include <vector>
 struct Kernel {
-static constexpr int Channels=32768, Rules=65536, Links=512;
+static constexpr int Channels=32768, Rules=65536, Links=512+4096;
+struct Merge { int out,inputs[64],size,cursor; bool rotate; };
+std::vector<Merge> merges;
+int winner[Channels]{};
 struct Queue {
     int link, capacity, used, sent, received, blocked, source, sink;
     bool taken, pushed, routed, response, gated, stalled, shared;
@@ -171,6 +175,22 @@ void step(int period,int limit) {
         if(r.kind==1 && !available(r.out)) q[r.in].gated=true;
     }
     if(nf){
+        // A registered merge has one writer. Only requesting FIFO heads compete.
+        for(auto &m:merges){
+            winner[m.out]=-1;
+            for(int j=0;j<m.size;j++){
+                int i=m.inputs[(m.cursor+j)%m.size];
+                if(!q[i].used||q[i].gated)continue;
+                int pos=front(i),f=owner[pos],out=-1;
+                if(programmed){
+                    int s=serial[base[i]+head[i]];
+                    out=s%flows[f].length?locked[i]-1:decide(i,f,s/flows[f].length+1,false);
+                    if(reserved[m.out]&&reserved[m.out]!=i+1)continue;
+                }else if(pos+1<flows[f].end)out=route[pos+1];
+                if(out==m.out){winner[m.out]=i+1;break;}
+            }
+        }
+        auto transfer=[&](int i,int out){return (!winner[out]||winner[out]==i+1)&&grant(out);};
         for(int j=0;j<count;j++){
             int i=(tick+j)%count;
             auto &a=q[i];
@@ -185,14 +205,16 @@ void step(int period,int limit) {
                     continue;
                 }
                 int out=first?decide(i,k,id,false):locked[i]-1;
-                if(out<0 || reserved[out]!=(first?0:i+1) || !grant(out))continue;
+                if(out<0 || reserved[out]!=(first?0:i+1) || !transfer(i,out))continue;
                 consume(a);pending[out]=pos;inSerial[out]=s;
                 if(first)decide(i,k,id,true);
                 locked[i]=last?0:out+1;reserved[out]=last?0:i+1;
             }
             else if(pos+1==f.end){consume(a);f.done++;delivered++;}
-            else if(grant(route[pos+1])){consume(a);pending[route[pos+1]]=pos+1;}
+            else if(transfer(i,route[pos+1])){consume(a);pending[route[pos+1]]=pos+1;}
         }
+        for(auto &m:merges)if(m.rotate&&q[m.out].pushed)
+            for(int j=0;j<m.size;j++)if(m.inputs[j]+1==winner[m.out])m.cursor=(j+1)%m.size;
         int nextPriority=priority;
         for(int j=0;j<nf;j++){
             int k=(priority+j)%nf;

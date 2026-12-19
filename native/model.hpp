@@ -139,6 +139,61 @@ struct Run {
         }
         require(p.n>0,"请填写接收程序");
     }
+    set<string> custom;
+    vector<pair<int,int>> internalEdges;
+    void architecture(string id,const J& graph){
+        const auto &parts=graph.at("parts"),&wires=graph.at("wires");
+        require(!endpoints.count(id)&&parts.is_array()&&parts.size()>=2&&parts.size()<=64&&wires.is_array()&&wires.size()<=256,"内部组件须为 2–64 个，连线最多 256 条");
+        custom.insert(id);
+        int size=parts.size();
+        vector<vector<int>> in(size),out(size);
+        vector<int> channel(size,-1),degree(size);
+        vector<string> type(size);
+        set<int> bound;
+        for(int j=0;j<size;j++){
+            const auto& p=parts[j];string t=p.at("type");type[j]=t;
+            if(t=="Input"||t=="Output"){
+                int i=lookup(p.at("link"),vc(p.at("vc")));
+                require((t=="Input"?channels[i].b:channels[i].a)==id&&bound.insert(i).second,"端口方向错误或重复绑定");
+                channel[j]=i;
+            }else if(t!="DEMUX"){
+                require(t=="FIFO"||t=="Register"||t=="MUX"||t=="Arbiter","组件类型无效");
+                int cap=t=="FIFO"?num(p.at("depth"),1,4096):1;
+                int i=k.channel(512+int(channels.size()-ids.size()),cap,0,0,0);
+                require(i>=0,"内部队列超限");channel[j]=i;
+                string name=id+" / "+t+" #"+to_string(j+1);
+                channels.push_back({name,id,id,-1});
+                plan["queues"].push_back({{"link",name},{"internal",id},{"vc",nullptr},{"ready",false},{"cap",cap}});
+            }
+        }
+        for(auto& w:wires){
+            int a=num(w.at(0),0,size-1),b=num(w.at(1),0,size-1);
+            require(a!=b&&find(out[a].begin(),out[a].end(),b)==out[a].end(),"重复连线或自环");
+            out[a].push_back(b);in[b].push_back(a);degree[b]++;
+        }
+        vector<int> order;
+        for(int i=0;i<size;i++){
+            bool merge=type[i]=="MUX"||type[i]=="Arbiter";
+            string reason=id+" 组件 #"+to_string(i+1)+" "+type[i]+" 的输入或输出数量不正确";
+            require(merge?in[i].size()>=2:in[i].size()==size_t(type[i]!="Input"),reason);
+            require(type[i]=="DEMUX"?out[i].size()>=2:out[i].size()==size_t(type[i]!="Output"),reason);
+            if(!degree[i])order.push_back(i);
+        }
+        for(size_t j=0;j<order.size();j++)for(int b:out[order[j]])if(!--degree[b])order.push_back(b);
+        require(int(order.size())==size,"暂不支持节点内部环路");
+        for(int j:order){
+            if(type[j]=="DEMUX")channel[j]=channel[in[j][0]];
+            else{
+                Kernel::Merge m{};m.out=channel[j];m.rotate=type[j]=="Arbiter";
+                for(int a:in[j]){
+                    require(find(m.inputs,m.inputs+m.size,channel[a])==m.inputs+m.size,"分支直接合并时请先插入 FIFO");
+                    m.inputs[m.size++]=channel[a];
+                    internalEdges.emplace_back(channel[a],channel[j]);
+                }
+                if(m.size>1)k.merges.push_back(m);
+            }
+        }
+    }
     void init(J& req,bool check){
         auto &m=req.at("model"),&ns=m.at("routers"),&ls=m.at("links");
         require(ns.is_array()&&ls.is_array()&&ns.size()<=64&&ls.size()<=512);
@@ -171,14 +226,24 @@ struct Run {
                 plan["queues"].push_back({{"link",id},{"vc",v},{"ready",ready},{"cap",cap}});
             }
         }
-        if(check){if(!req.contains("checkReceive"))compile(req.at("id"),req.at("program"));return;}
+        if(check){
+            if(req.contains("graph"))architecture(req.at("id"),req.at("graph"));
+            else if(!req.contains("checkReceive"))compile(req.at("id"),req.at("program"));
+            return;
+        }
+        for(auto &n:ns)if(n.contains("architecture")&&n.at("architecture").value("enabled",false)){
+            require(source=="@traffic","使用自定义内部结构时，请先添加端点流量并选择按端点流量配置");
+            architecture(n.at("id"),n.at("architecture"));
+        }
         cycles=num(req.at("settings").at(0),1);period=num(req.at("settings").at(1),1);duration=num(req.at("settings").at(2));
         edges.resize(k.count);back.resize(k.count);
         auto connect=[&](int i,int j,int kind){
             require(k.relation(i,j,kind)==0,"转换总数超限");if(!kind)edges[i].push_back(j);
         };
+        for(auto [i,j]:internalEdges)connect(i,j,0);
         for(auto& n:ns){
-            string id=n.at("id");if(n.contains("program")&&n.at("program")!="")compile(id,n.at("program"));
+            string id=n.at("id");if(custom.count(id))continue;
+            if(n.contains("program")&&n.at("program")!="")compile(id,n.at("program"));
             for(string field:{"vc_mappings","dependencies"})if(n.contains(field))for(auto& r:n.at(field)){
                 int i=lookup(r.at("from_link"),vc(r.at("in_vc"))),j=lookup(r.at("to_link"),vc(r.at("out_vc")));
                 require(channels[i].b==id&&channels[j].a==id);
@@ -191,7 +256,7 @@ struct Run {
         for(int i=0;i<k.count;i++){
             auto &ch=channels[i];auto &q=k.q[i];
             if(q.source&&!q.response)inject=true;
-            if(ch.v<0&&!q.sink&&!q.routed)for(int j:single)
+            if(!custom.count(ch.b)&&ch.v<0&&!q.sink&&!q.routed)for(int j:single)
                 if(channels[j].a==ch.b&&channels[j].b!=ch.a)connect(i,j,0);
             if(programs.count(ch.b)){
                 auto &out=programs.at(ch.b);edges[i].assign(out.begin(),out.end());

@@ -1,5 +1,5 @@
 set -eu
-cat view.inc client.inc > simulation.js
+cat view.inc client.inc architecture.inc > simulation.js
 for f in index.html traffic.js routing.js simulation.js; do
   printf 'static const char %s[]=R"NOCTOOL(' "$(echo "$f"|tr . _)"
   cat "$f"

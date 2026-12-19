@@ -27,7 +27,7 @@
   function updateLoad(v,t){
     loads=new Map(model.routers.filter(n=>n.kind==="router").map(n=>[n.id,{used:0,cap:0,blocked:0,sent:0,ports:new Set(),items:[]}]));
     plan.queues.forEach((q,i)=>{
-      const link=byId(q.link),a=loads.get(link.to),b=loads.get(link.from);
+      const link=q.internal?{id:q.link,to:q.internal}:byId(q.link),a=loads.get(link.to),b=loads.get(link.from);
       if(a){
         a.used+=v(i,0);a.cap+=q.cap;a.blocked+=v(i,5);
         a.items.push(link.id+" / "+(q.vc===null?"单通道":"VC "+q.vc)+"　"+v(i,0)+" / "+q.cap+(v(i,5)?" · 阻塞":""));
@@ -106,7 +106,7 @@
       if(v(i,7))held.add(byId(q.link).to);
       const row=document.createElement("tr");
       if(v(i,5)){blockedLinks.add(q.link);row.className="stalled";}
-      for(const value of [linkLabel(byId(q.link)),q.vc??"单通道",v(i,0)+" / "+q.cap,q.ready?(v(i,6)?"Ready":"等待"):v(i,1),v(i,2),v(i,4)]){
+      for(const value of [q.internal?q.link:linkLabel(byId(q.link)),q.internal?"内部":q.vc??"单通道",v(i,0)+" / "+q.cap,q.internal?"空余 "+v(i,1):q.ready?(v(i,6)?"Ready":"等待"):v(i,1),v(i,2),v(i,4)]){
         row.insertCell().textContent=value;
       }
       rows.append(row);
