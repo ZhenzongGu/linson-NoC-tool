@@ -52,6 +52,18 @@ body.focus .layout{height:auto}
 body.focus #sim-panel{display:none}
 body.focus main>.toolbar{margin-bottom:5px;padding:5px}
 @media(max-width:800px){.layout{height:auto}.layout>section{height:78dvh}body.focus .layout>section{height:100%}body.focus .layout{grid-template-rows:minmax(0,1fr) auto}body.focus .layout>aside{max-height:30dvh}}
+#viewport{position:relative;overflow:hidden;background:#e3e9ef;touch-action:none;user-select:none}
+#viewport #stage{position:absolute;inset:0;width:1048px;height:638px;transform-origin:0 0;background:white;box-shadow:0 2px 14px #263b502b,0 0 0 1px #c5ced8}
+#viewport #stage.grid{background-image:linear-gradient(#93acbf50 1px,transparent 1px),linear-gradient(90deg,#93acbf50 1px,transparent 1px),linear-gradient(#abc1d435 1px,transparent 1px),linear-gradient(90deg,#abc1d435 1px,transparent 1px);background-size:100px 100px,100px 100px,20px 20px,20px 20px;background-position:24px 19px}
+#viewport.grab,#viewport.grab *{cursor:grab!important}
+#viewport.pan,#viewport.pan *{cursor:grabbing!important}
+#drawing-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;padding:5px 10px;background:#f8fafc;border-top:1px solid var(--line)}
+#drawing-tools label{white-space:nowrap}
+#drawing-tools input{accent-color:#125c53;vertical-align:middle}
+#pointer-xy{margin-left:auto;font-variant-numeric:tabular-nums}
+#drawing-tools button{padding:3px 8px}
+#drawing-tools input[type=range]{width:100px;padding:0}
+#drawing-tools .hint{font-size:12px}
 </style>
 </head>
 <body>
@@ -475,7 +487,7 @@ let wireLayout=new Map();
 function wireAt(event){
   if(event.target.closest(".node")||connecting)return;
   const rect=stage.getBoundingClientRect();
-  const x=event.clientX-rect.left,y=event.clientY-rect.top;
+  const x=(event.clientX-rect.left)/zoom,y=(event.clientY-rect.top)/zoom;
   let closest, distance=10;
   for(const [link,g] of wireLayout){
     const dx=g.x2-g.x1,dy=g.y2-g.y1;
@@ -502,9 +514,9 @@ stage.addEventListener("click",event=>{
 });
 stage.addEventListener("dblclick",event=>{const link=wireAt(event);if(link)openLink(link);});
 function drawWires(){
-  const {width,height}=stage.getBoundingClientRect();
+  const width=stage.clientWidth,height=stage.clientHeight;
   wireLayout=layoutLinks(model.routers,model.links,width,height);
-  const ratio=devicePixelRatio||1;
+  const ratio=Math.min(3,Math.max(1,(devicePixelRatio||1)*zoom));
   canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
   const ctx=canvas.getContext("2d");
   ctx.scale(ratio,ratio);
@@ -592,7 +604,7 @@ function render(){
     };
     node.onpointermove=event=>{
       if(!drag) return;
-      const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+      const dx=(event.clientX-drag.x)/zoom,dy=(event.clientY-drag.y)/zoom;
       if(!moved&&Math.hypot(dx,dy)<4) return;
       moved=true;
       if(drag.resize){
@@ -601,7 +613,8 @@ function render(){
       }
       const x=drag.left+(drag.resize?router.width/2:drag.w/2+dx);
       const y=drag.top+(drag.resize?router.height/2:drag.h/2+dy);
-      setPosition(router,(x-24)*1000/Math.max(1,stage.clientWidth-48),(stage.clientHeight-19-y)*600/Math.max(1,stage.clientHeight-38));
+      const unit=$("snap").checked&&!event.altKey&&!drag.resize?20:1;
+      setPosition(router,Math.round((x-24)/unit)*unit,Math.round((619-y)/unit)*unit);
       if(router.id===selected){$("gridX").value=router.gridX;$("gridY").value=router.gridY;}
       positionNode(node,router);
       drawWires();
@@ -896,22 +909,72 @@ const viewport=document.createElement("div");
 viewport.id="viewport";stage.before(viewport);viewport.append(stage);
 const layout=stage.closest(".layout");
 const controls=document.createElement("div");controls.className="actions";
-controls.innerHTML='<button id="less" aria-label="缩小画布">−</button><button id="fit" title="恢复原始大小">100%</button><button id="more" aria-label="放大画布">+</button><button id="panel">收起侧栏</button><button id="focus">全屏画布</button>';
+controls.innerHTML='<button id="fit">适应页面</button><button id="panel">收起侧栏</button><button id="focus">全屏画布</button>';
 document.querySelector(".topology-meta").append(controls);
-let zoom=1,previousWide=false;
-function magnify(value){
-  const x=(viewport.scrollLeft+viewport.clientWidth/2)/stage.offsetWidth;
-  const y=(viewport.scrollTop+viewport.clientHeight/2)/stage.offsetHeight;
-  zoom=value;
-  stage.style.width=stage.style.height=zoom*100+"%";
-  viewport.scrollLeft=x*stage.offsetWidth-viewport.clientWidth/2;
-  viewport.scrollTop=y*stage.offsetHeight-viewport.clientHeight/2;
-  $("fit").textContent=zoom*100+"%";$("less").disabled=zoom<=1;$("more").disabled=zoom>=2;
+const barView=document.createElement("div");barView.id="drawing-tools";
+barView.innerHTML='<label><input type="checkbox" id="grid" checked> 网格</label><label><input type="checkbox" id="snap" checked> 吸附</label><span class="hint">滚轮缩放 · 空格拖动平移 · Alt 暂停吸附</span><output id="pointer-xy">X —　Y —</output><button id="less">−</button><input type="range" aria-label="画布缩放" id="scale" min="10" max="400"><button id="more">+</button><button id="percent" title="恢复 100%">100%</button>';
+viewport.after(barView);
+const ruler=document.createElement("canvas");viewport.append(ruler);
+stage.classList.add("grid");
+$("grid").onchange=()=>stage.classList.toggle("grid",$("grid").checked);
+let zoom=1,previousWide=false,tx=0,ty=0,fitting=true,space=false,pan=null;
+function paintSheet(){
+  stage.style.transform="translate("+tx+"px,"+ty+"px) scale("+zoom+")";
+  $("percent").textContent=Math.round(zoom*100)+"%";$("scale").value=zoom*100;
+  const w=viewport.clientWidth,h=viewport.clientHeight,d=devicePixelRatio||1;
+  if(ruler.width!==Math.round(w*d)||ruler.height!==Math.round(h*d)){
+    ruler.width=Math.round(w*d);ruler.height=Math.round(h*d);
+  }
+  const c=ruler.getContext("2d");c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);
+  c.fillStyle="#f8fafc";c.fillRect(0,0,w,22);c.fillRect(0,0,32,h);
+  c.font="10px system-ui";c.fillStyle="#456078";c.textAlign="center";
+  const step=zoom<.4?200:zoom<.9?100:zoom<2?50:20;
+  for(let n=0;n<=1000;n+=step/5){
+    const x=tx+(24+n)*zoom,y=ty+(619-n)*zoom,major=n%step===0;
+    if(x>32){c.fillRect(x,major?14:18,1,major?8:4);if(major)c.fillText(n,x,11);}
+    if(y>22&&n<=600){c.fillRect(major?24:28,y,major?8:4,1);if(major)c.fillText(n,12,y+3);}
+  }
 }
-$("less").disabled=true;
-$("less").onclick=()=>magnify(zoom-.25);
-$("more").onclick=()=>magnify(zoom+.25);
-$("fit").onclick=()=>magnify(1);
+function fitSheet(){
+  fitting=true;
+  zoom=Math.max(.1,Math.min(4,(viewport.clientWidth-60)/1048,(viewport.clientHeight-50)/638));
+  tx=(viewport.clientWidth+32-1048*zoom)/2;ty=(viewport.clientHeight+22-638*zoom)/2;
+  paintSheet();drawWires();
+}
+function magnify(value,x=viewport.clientWidth/2,y=viewport.clientHeight/2){
+  fitting=false;const next=Math.max(.1,Math.min(4,value));
+  tx=x-(x-tx)*next/zoom;ty=y-(y-ty)*next/zoom;zoom=next;
+  paintSheet();drawWires();
+}
+$("less").onclick=()=>magnify(zoom/1.2);
+$("more").onclick=()=>magnify(zoom*1.2);
+$("fit").onclick=fitSheet;$("percent").onclick=()=>magnify(1);
+$("scale").oninput=()=>magnify($("scale").value/100);
+viewport.addEventListener("wheel",e=>{
+  e.preventDefault();const r=viewport.getBoundingClientRect();
+  magnify(zoom*Math.exp(-Math.sign(e.deltaY)*.12),e.clientX-r.left,e.clientY-r.top);
+},{passive:false});
+function grab(on){space=on;viewport.classList.toggle("grab",on);}
+document.addEventListener("keydown",e=>{
+  if(e.code==="Space"&&!document.querySelector("dialog[open]")&&!e.target.closest("input,textarea,select,[contenteditable]")){
+    e.preventDefault();grab(true);
+  }
+});
+document.addEventListener("keyup",e=>{if(e.code==="Space")grab(false);});
+window.addEventListener("blur",()=>grab(false));
+viewport.addEventListener("pointerdown",e=>{
+  if(e.button!==1&&!(e.button===0&&(space||e.target===viewport)))return;
+  e.preventDefault();e.stopPropagation();viewport.setPointerCapture(e.pointerId);
+  pan={x:e.clientX-tx,y:e.clientY-ty};viewport.classList.add("pan");
+},true);
+viewport.addEventListener("pointermove",e=>{
+  if(pan){fitting=false;tx=e.clientX-pan.x;ty=e.clientY-pan.y;paintSheet();}
+  const r=stage.getBoundingClientRect(),x=Math.round((e.clientX-r.left)/zoom-24),y=Math.round(619-(e.clientY-r.top)/zoom);
+  $("pointer-xy").textContent=x>=0&&x<=1000&&y>=0&&y<=600?"X "+x+"　Y "+y:"X —　Y —";
+});
+viewport.addEventListener("lostpointercapture",()=>{pan=null;viewport.classList.remove("pan");});
+new ResizeObserver(()=>fitting?fitSheet():paintSheet()).observe(viewport);
+
 function wide(on){
   layout.classList.toggle("wide",on);$("panel").textContent=on?"展开侧栏":"收起侧栏";
 }
