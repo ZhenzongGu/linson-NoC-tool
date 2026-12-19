@@ -73,7 +73,13 @@
  function draw(){
    paper.innerHTML='<svg width="1480" height="900"><defs><marker id="arch-arrow" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#12675b"/></marker></defs></svg>';
    const right=Math.max(656,...g.parts.filter(p=>!fixed(p)).map(p=>p.x+132));
-   for(const p of g.parts)if(p.type==="Output")p.x=right;
+   const ni=g.parts.filter(p=>p.type==="Input").length,no=g.parts.filter(p=>p.type==="Output").length;
+   const span=Math.max(80*Math.max(ni,no),...g.parts.filter(p=>!fixed(p)).map(p=>p.y+48));
+   let ai=0,ao=0;
+   for(const p of g.parts){
+     if(p.type==="Output"){p.x=right;p.y=Math.round((ao+++.5)*span/no)-8;}
+     if(p.type==="Input")p.y=Math.round((ai+++.5)*span/ni)-8;
+   }
    const height=g.parts.reduce((h,p)=>Math.max(h,p.y+80),900);
    paper.style.height=height+"px";paper.style.width=Math.max(900,right+128)+"px";
    const svg=paper.querySelector("svg");svg.setAttribute("height",height);svg.setAttribute("width","100%");
@@ -100,7 +106,7 @@
      b.onlostpointercapture=()=>d=null;
    });
    msg(from>=0?"点击目标组件完成连接。":"拖动组件布局，选中后点击「从这里连线」。自定义模式使用定向端点流量，替代该节点的路由程序及转换表。");
-   const p=g.parts[pick];if(!p){props.textContent="左右两侧为固定输入和输出。请在外部链路配置 VC，未接线的端口不转发。两个模板使用第一条输入通道及最多 10 条输出通道。";return;}
+   const p=g.parts[pick];if(!p){props.textContent="固定端口由外部链路和 VC 生成。模板连接所有输入与输出，每个共享输出独立轮询仲裁。手动接线时未使用的端口不转发。";return;}
    const title=document.createElement("b");title.textContent=name(pick);props.append(title);
    const hint=document.createElement("p");hint.className="hint";hint.textContent=help[types.indexOf(p.type)];props.append(hint);
    if(fixed(p)){
@@ -129,16 +135,29 @@
  }
  $("arch-clear").onclick=clear;
  for(const before of [true,false])$(before?"arch-before":"arch-after").onclick=()=>{
-   const ins=channels("Input"),outs=channels("Output").slice(0,10);
-   if(!ins.length||outs.length<2)return msg("模板需要至少一个输入通道和两个输出通道，请先配置链路。");
+   const m=channels("Input").length,n=channels("Output").length;
+   if(!m||!n)return msg("模板需要至少一个输入和一个输出通道。");
+   const count=m+n+(m>1?n:0)+(n>1?m:0)+m*(before?1:n);
+   if(count>64||count+m*n-m-n>256)return msg("全连接模板需要 "+count+" 个组件，超出组件或连线限制，请手动接线。");
    if(!clear())return;
-   const y=32+(outs.length-1)*40;
-   let prev=0;
-   const chain=(i,type,x,y,v)=>{const j=add(type,x,y,v);g.wires.push([i,j]);return j;};
-   if(before)prev=chain(prev,"FIFO",176,y);
-   const split=chain(prev,"DEMUX",before?336:176,y);
-   outs.forEach((v,i)=>{const h=32+i*80;g.wires.push([before?split:chain(split,"FIFO",336,h),ins.length+i]);});
-   pick=0;draw();paper.parentElement.scrollTo(0,0);
+   const span=before?Math.max(m,n)*80:m*n*80;
+   const row=(i,total)=>Math.round((i+.5)*span/total)-8;
+   const chain=(i,type,x,y)=>{const j=add(type,x,y);g.wires.push([i,j]);return j;};
+   const targets=Array.from({length:n},(_,j)=>{
+     if(m===1)return m+j;
+     const arb=add("Arbiter",512,row(j,n));g.wires.push([arb,m+j]);return arb;
+   });
+   for(let i=0;i<m;i++){
+     const y=row(i,m);
+     let src=before?chain(i,"FIFO",176,y):i;
+     if(n>1)src=chain(src,"DEMUX",before?336:176,y);
+     targets.forEach((dest,j)=>{
+       const branch=before?src:chain(src,"FIFO",336,row(i*n+j,m*n));
+       g.wires.push([branch,dest]);
+     });
+   }
+   pick=-1;draw();paper.parentElement.scrollTo(0,0);
+   msg("已连接 "+m+" 个输入和 "+n+" 个输出，共 "+(before?m:m*n)+" 个 FIFO。保存后生效。");
  };
  entry.onclick=()=>{
    node=routerAt(selected);populate(JSON.parse(JSON.stringify(node.architecture||{parts:[],wires:[]})));
