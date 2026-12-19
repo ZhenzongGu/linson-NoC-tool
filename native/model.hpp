@@ -248,8 +248,9 @@ struct Run {
             return;
         }
         k.physical=k.count;
-        if(!preview)for(auto &n:ns)if(n.contains("architecture")&&n.at("architecture").value("enabled",false)){
-            require(source=="@traffic","使用自定义内部结构时，请先添加端点流量并选择按端点流量配置");
+        for(auto &n:ns)if(n.contains("architecture")&&n.at("architecture").value("enabled",false)){
+            if(preview&&(!req.value("effective",false)||n.at("id")!=req.at("preview")))continue;
+            require(preview||source=="@traffic","使用自定义内部结构时，请先添加端点流量并选择按端点流量配置");
             architecture(n.at("id"),n.at("architecture"));
         }
         if(!preview){cycles=num(req.at("settings").at(0),1);period=num(req.at("settings").at(1),1);duration=num(req.at("settings").at(2));}
