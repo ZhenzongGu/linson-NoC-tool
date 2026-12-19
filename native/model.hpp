@@ -83,11 +83,25 @@ struct Run {
                 }
                 return {0,integer(s)};
             };
-            if(eat("state")){
+            if(tokens[0]=="global"||tokens[0]=="state"||tokens[0]=="vc"){
+                string scope=take();
                 eat("int");string name=take();need("=");
-                require(vars.size()<8&&!vars.count("state."+name)&&name.find('.')==string::npos&&(isalnum((unsigned char)name.front())||name.front()==95),"状态名无效、重复或超过 8 个");
-                int i=plan["states"].size();require(i<512);
-                vars["state."+name]=i;plan["states"].push_back(id+"."+name);op(n,0,i,integer(take()));
+                string full=scope+"."+name;
+                require(vars.size()<8&&!vars.count(full)&&name.find('.')==string::npos&&(isalnum((unsigned char)name.front())||name.front()==95),"状态名无效、重复或超过 8 个");
+                int init=integer(take()),kind=scope=="global"?0:scope=="state"?1:2;
+                vars[full]=k.variables.size();k.variables.push_back({kind,{}});
+                auto &slots=k.variables.back().instances;
+                auto allocate=[&](int key,string suffix){
+                    if(slots.count(key))return;
+                    require(k.reg.size()<32768,"状态实例超过 32768");
+                    slots.emplace(key,k.reg.size());k.reg.push_back(init);
+                    plan["states"].push_back(id+suffix+"."+full);
+                };
+                if(!kind)allocate(0,"");
+                else for(int j=0;j<int(ids.size());j++){
+                    auto &ch=channels[j];if(ch.b!=id)continue;
+                    allocate(kind==1?k.q[j].link:j,"/"+ch.id+(kind==1?"":"/"+(ch.v<0?string("single"):to_string(ch.v))));
+                }
             }else{
                 bool grant=eat("on_grant");
                 if(eat("if")){
@@ -100,7 +114,8 @@ struct Run {
                     need(")");
                 }
                 if(grant){
-                    int i=vars.at(take());string a=take();
+                    auto key=take();require(vars.count(key),"未声明变量 "+key);
+                    int i=vars.at(key);string a=take();
                     require(a=="="||a=="^="||a=="+=","状态更新符无效");
                     op(n,a=="="?2:a=="^="?3:4,i,integer(take()));
                 }else{

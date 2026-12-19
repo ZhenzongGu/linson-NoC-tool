@@ -59,7 +59,15 @@ bool available(int i) { return q[i].used < q[i].capacity && !full[q[i].link]; }
 static constexpr int MaxOps=16384;
 struct Op {int node,kind,a,b,c,d;};
 Op ops[MaxOps];
-int beginOp[65],endOp[65],pc, nodeOf[Channels], vcOf[Channels], reg[512];
+int beginOp[65],endOp[65],pc, nodeOf[Channels], vcOf[Channels];
+std::vector<int> reg;
+struct Variable {int scope;std::map<int,int> instances;};
+std::vector<Variable> variables;
+int& valueOf(int var,int input){
+    auto &v=variables.at(var);
+    int key=v.scope==0?0:v.scope==1?q[input].link:input;
+    return reg.at(v.instances.at(key));
+}
 int xy[64][2];
 int flag[MaxFlows],src[MaxFlows],dst[MaxFlows],nextIndex[Channels],nNext;
 struct Next {int flow,out,prev;};
@@ -104,7 +112,7 @@ int readArg(int type,int arg,int i,int f,int id){
     switch(type){
       case 1:return flag[f];case 2:return src[f];case 3:return dst[f];
       case 4:return id;case 5:return flows[f].length;case 6:return q[i].link;
-      case 7:return vcOf[i];case 8:return tick;case 9:return reg[arg];
+      case 7:return vcOf[i];case 8:return tick;case 9:return valueOf(arg,i);
       case 10:return q[arg].capacity-q[arg].used;case 11:return available(arg);
       case 12:return xy[nodeOf[i]-1][arg];
       case 13:return xy[src[f]][arg];
@@ -124,7 +132,7 @@ int decide(int i,int f,int id,bool update){
         }
         if(match && !update && o.kind==1)return o.a;
         if(match && update && o.kind>=2){
-            int &v=reg[o.a];
+            int &v=valueOf(o.a,i);
             v=o.kind==2?o.b:o.kind==3?v^o.b:int((unsigned(v)+unsigned(o.b))&0x7fffffff);
         }
         match=true;
@@ -139,7 +147,7 @@ bool grant(int i) {
     return true;
 }
 
-int stateValue(int i){return i>=0&&i<512?reg[i]:-1;}
+int stateValue(int i){return i>=0&&size_t(i)<reg.size()?reg[i]:-1;}
 int instruction(int n,int kind,int a,int b,int c,int d){
     programmed=true;
     if(n<0||n>64)return -1;
@@ -148,7 +156,7 @@ int instruction(int n,int kind,int a,int b,int c,int d){
     else if(kind==-3){
         if(nNext>=MaxHops)return -1;
         routes[++nNext]={a,c,nextIndex[b]};nextIndex[b]=nNext;
-    }else if(kind==0)reg[a]=b;
+    }else if(kind==0)return -1;
     else{
         if(pc>=MaxOps)return -1;
         if(!endOp[n])beginOp[n]=pc;
