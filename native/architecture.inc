@@ -53,7 +53,7 @@
    graph.parts.forEach((p,i)=>{if(keep(p,i)){map.set(i,parts.length);parts.push(p);}});
    return {enabled:graph.enabled,parts,wires:graph.wires.filter(([a,b])=>map.has(a)&&map.has(b)).map(([a,b])=>[map.get(a),map.get(b)])};
  }
- let inspecting=false,standard=false,version=0;
+ let inspecting=false,standard=false,version=0,customDraft;
  const originalIndex=new WeakMap();
  function populate(old){
    const parts=[],indices=new Map(),remap=new Map();
@@ -95,7 +95,7 @@
    g.parts.forEach((p,i)=>{
      const queue=inspecting&&window.bufferView.active()?window.bufferView.find(p.type==="Buffer"?{...p,type:"Input"}:p,node.id,originalIndex.get(p)):-1;
      const b=button(paper,name(i),()=>{
-       if(inspecting){if(queue>=0){pick=i;draw();window.bufferView.inspect(queue);}return;}
+       if(inspecting||standard){if(queue>=0){pick=i;draw();window.bufferView.inspect(queue);}return;}
        if(moved)return;
        if(from>=0&&p.type==="Input"&&from!==i)return msg("输入端口只能作为连线起点。");
        if(from>=0&&from!==i&&!g.wires.some(w=>w[0]===from&&w[1]===i)){g.wires.push([from,i]);mode.value="custom";}
@@ -105,7 +105,7 @@
      const small=document.createElement("small");small.textContent=types.indexOf(p.type)<2?label(p):p.type==="FIFO"?"深度 "+p.depth:({Register:"1 Flit",DEMUX:"目的选路",MUX:"固定优先",Arbiter:"轮询"})[p.type];b.append(small);
      const place=()=>{b.style.left=p.x+"px";b.style.top=p.y+"px";};place();
      let d,moved=false;
-     if(inspecting){
+     if(inspecting||standard){
        if(standard){
          b.style.opacity="1";
          if(p.type==="Buffer"){
@@ -127,6 +127,10 @@
        moved=true;p.x=Math.min(right-132,Math.max(140,e.clientX-d[0]));p.y=Math.min(height-65,Math.max(4,e.clientY-d[1]));place();lines();};
      b.onlostpointercapture=()=>d=null;
    });
+   if(standard&&!inspecting){
+     props.textContent="默认结构由输入缓冲和选路规则生成。切换到自定义内部结构可编辑草稿，也可直接使用拆分模板。";
+     msg("默认预览 · Buffer 对应外部输入通道，Switch 表示输出仲裁。");return;
+   }
    if(inspecting){
      if(standard){msg((node.program?"连线表示程序候选输出，实际路径由程序决定。":"连线表示允许的转发路径。")+"同一物理输出的 VC 共享仲裁，Switch 不额外缓存。"+(window.bufferView.active()?"点击 Buffer 查看队列。":"运行仿真后可查看队列。"));return;}
      msg(!g.enabled&&node.architecture?.parts?.length?"当前仿真使用默认路由器。图中的自定义结构仅为草稿，启用后需重新运行才能查看其队列。":"点击输入缓冲、FIFO、Register 或带寄存槽的合并组件查看内容。");return;
@@ -156,7 +160,10 @@
    from=-1;mode.value="custom";draw();paper.querySelector(".picked").scrollIntoView({block:"nearest",inline:"nearest"});
  });
  function clear(){
-   if((g.wires.length||g.parts.some(p=>!fixed(p)))&&!confirm("替换内部组件和连线？固定端口将保留。"))return false;
+   const existing=standard?customDraft:g;
+   if((existing.wires.length||existing.parts.some(p=>!fixed(p)))&&!confirm("替换内部组件和连线？固定端口将保留。"))return false;
+   standard=false;version++;$("arch-palette").querySelectorAll("button").forEach(b=>b.disabled=false);
+   $("arch-title").textContent=node.id+" 内部结构";
    populate({parts:[],wires:[]});pick=from=-1;mode.value="custom";draw();return true;
  }
  $("arch-clear").onclick=clear;
@@ -191,17 +198,26 @@
    mode.value="custom";$("arch-save").onclick();
  });
  const draft=button($("arch-cancel").parentElement,"查看草稿",()=>openGraph(node,true,!standard));
- async function openGraph(router,read,showDefault=read&&!router.architecture?.enabled){
+ mode.onchange=()=>{
+   if(!standard)customDraft=g;
+   openGraph(node,false,mode.value==="default",true);
+ };
+ async function openGraph(router,read,showDefault=!router.architecture?.enabled,retain=false){
    const rev=++version;
    node=router;inspecting=read;standard=showDefault;
    if(read)window.bufferView.pause();
    dialog.classList.toggle("inspecting",read);edit.hidden=!read;$("arch-cancel").textContent=read?"关闭":"取消";
-   populate(JSON.parse(JSON.stringify((!standard&&node.architecture)||{parts:[],wires:[]})));
+   if(!retain){
+     populate(JSON.parse(JSON.stringify(node.architecture||{parts:[],wires:[]})));
+     customDraft=g;
+   }
+   if(standard)populate({parts:[],wires:[]});else g=customDraft;
+   $("arch-palette").querySelectorAll("button").forEach(b=>b.disabled=standard);
    draft.hidden=!(read&&!node.architecture?.enabled&&node.architecture?.parts?.length);
    draft.textContent=standard?"查看草稿":"查看默认结构";
    enable.hidden=standard||!(read&&!g.enabled&&node.architecture?.parts?.length);
    paper.parentElement.scrollTo(0,0);
-   mode.value=g.enabled?"custom":"default";pick=from=-1;$("arch-title").textContent=node.id+(standard?" 默认结构":" 内部结构");
+   mode.value=standard?"default":"custom";pick=from=-1;$("arch-title").textContent=node.id+(standard?" 默认结构":" 内部结构");
    if(standard){
      const ports=g.parts.slice(),ni=channels("Input").length,no=ports.length-ni;
      const span=Math.max(ni,no)*80,inputs=new Map(),outputs=new Map();
@@ -226,13 +242,14 @@
    }
    draw();if(!dialog.open)dialog.showModal();
  }
- window.openStorage=router=>openGraph(router,true);
- entry.onclick=()=>openGraph(routerAt(selected),window.bufferView.active()||!routerAt(selected).architecture?.enabled);
+ window.openStorage=router=>openGraph(router,window.bufferView.active());
+ entry.onclick=()=>window.openStorage(routerAt(selected));
  $("arch-cancel").onclick=()=>dialog.close();
  $("arch-save").onclick=async()=>{
-   g.enabled=mode.value==="custom";
-   const used=new Set(g.wires.flat());
-   const target=node,copy=JSON.parse(JSON.stringify(subset(g,(p,i)=>!fixed(p)||used.has(i))));
+   const graph=standard?customDraft:g;
+   graph.enabled=mode.value==="custom";
+   const used=new Set(graph.wires.flat());
+   const target=node,copy=JSON.parse(JSON.stringify(subset(graph,(p,i)=>!fixed(p)||used.has(i))));
    if(!copy.enabled&&copy.parts.length&&!confirm("当前为默认路由器。仅保存草稿，内部 FIFO 和连线不会参与仿真。确定只保存草稿？取消后可选择自定义内部结构。"))return;
    if(copy.parts.length>64)return msg("已接线端口与内部组件合计不能超过 64 个");
    try{
