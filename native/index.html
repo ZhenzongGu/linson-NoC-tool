@@ -96,6 +96,7 @@ body.focus main>.toolbar{margin-bottom:5px;padding:5px}
 <div class="bar"><h2>缓冲区内容</h2><form method="dialog"><button>关闭</button></form></div>
 <div class="side"><div class="actions"><strong id="fifo-name"></strong><button id="fifo-step" class="primary">单步</button></div>
 <strong id="fifo-summary"></strong>
+<form id="fifo-config" class="actions" hidden><label>FIFO 深度（Flit） <input id="fifo-depth" type="number" required min="1" max="4096"></label><button class="primary">保存深度</button></form>
 <div class="mapping-records"><table><thead><tr><th>队列位置</th><th>包编号</th><th>来源 / VC</th><th>目的 / VC</th><th>Flag</th><th>Flit 序号</th></tr></thead><tbody id="fifo-items"></tbody></table></div>
 <p class="hint" id="fifo-hint"></p></div></dialog>
 </section>
@@ -137,6 +138,7 @@ body.focus main>.toolbar{margin-bottom:5px;padding:5px}
 <div class="side mapping-form">
 <div class="cols"><label class="field">流控方式<select id="link-flow"><option value="credit">Credit</option><option value="ready_valid">Valid/Ready</option></select></label><label id="ready-scope-field" class="field" hidden>Ready 范围<select id="link-ready-scope"><option value="shared">整条链路共享</option><option value="per_vc">按 VC 独立</option></select></label></div>
 <p id="link-flow-hint" class="hint"></p>
+<label id="single-field" class="field" hidden>单通道 FIFO 深度（Flit）<input id="single-depth" required type="number" min="1" max="4096"></label>
 <div class="vc-table-wrap">
 <table class="vc-table link-vcs">
 <thead><tr><th scope="col">VC 编号</th><th scope="col">深度（flit）</th><th scope="col">备注</th><th scope="col">操作</th></tr></thead>
@@ -317,6 +319,7 @@ function validate(model){
        Object.keys(link.vc_depths).length!==link.vc_ids.length||
        !link.vc_ids.every(id=>Object.hasOwn(link.vc_depths,id)&&int(link.vc_depths[id],1,4096)))
       throw Error("每个 VC 都需要一个 1–4096 flit 的缓冲深度");
+    if(link.single_depth!==undefined&&!int(link.single_depth,1,4096))throw Error("单通道 FIFO 深度须为 1–4096 的整数");
     delete link.depth;
     link.flow_control??="credit";
     if(!["credit","ready_valid"].includes(link.flow_control))throw Error("未知的链路流控方式");
@@ -826,10 +829,21 @@ function refreshLink(){
 }
 function updateLinkFlow(){
   $("link-flow").value=editingLink.flow_control;
+  $("single-field").hidden=!isSingleChannel(editingLink);
+  $("single-depth").value=editingLink.single_depth??1;
   $("ready-scope-field").hidden=editingLink.flow_control!=="ready_valid"||!editingLink.vc_ids.length;
   $("link-ready-scope").value=editingLink.ready_scope??"shared";
   $("link-flow-hint").textContent=isSingleChannel(editingLink)?"Valid/Ready 单通道。若添加 VC，链路会改为使用编号通道。":"";
 }
+$("single-depth").onchange=()=>{
+  const input=$("single-depth");
+  if(!input.checkValidity()){
+    input.value=editingLink.single_depth??1;
+    $("link-status").textContent="深度须为 1–4096 的整数";return;
+  }
+  editingLink.single_depth=input.valueAsNumber;persist();
+  $("link-status").textContent="已保存单通道 FIFO 深度";
+};
 $("link-flow").onchange=()=>{
   editingLink.flow_control=$("link-flow").value;
   if(editingLink.flow_control==="ready_valid")editingLink.ready_scope="shared";

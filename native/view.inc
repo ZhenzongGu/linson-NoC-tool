@@ -27,6 +27,7 @@
     items.append(rows);items.closest(".mapping-records").scrollTop=0;
   }
   async function inspect(i){
+    $("fifo-config").hidden=true;
     if(!sim)return;
     pause();watch=i;const ver=++inspectVersion;
     if(!viewer.open)viewer.showModal();
@@ -46,7 +47,12 @@
   viewer.onclose=()=>{watch=-1;inspectVersion++;};
   $("fifo-step").onclick=()=>{if(!busy)start(true);};
   window.bufferView={
-    empty(name,depth){
+    empty(name,depth,save){
+      $("fifo-config").hidden=!save;
+      $("fifo-depth").value=depth;
+      $("fifo-config").onsubmit=e=>{
+        e.preventDefault();save($("fifo-depth").valueAsNumber);viewer.close();
+      };
       picker.textContent=name;
       $("fifo-summary").textContent="尚未仿真 · 占用 0 / "+depth+" Flit";
       $("fifo-items").replaceChildren();

@@ -72,3 +72,8 @@ assert b["stats"]==a["stats"] and b["buffers"]["0"]==[0,0,0,1,0,2,0,3]
 for _ in range(3):a=post("/run",session=a["session"])
 assert a["buffers"]==b["buffers"]
 print("FIFO snapshot passed")
+rx["links"][0].update(vc_ids=[],vc_depths={},single_depth=7)
+assert receive(dict(mode="block"))==[7,0]
+del rx["links"][0]["single_depth"]
+assert receive(dict(mode="block"))==[1,0]
+print("Single-channel FIFO depths passed")

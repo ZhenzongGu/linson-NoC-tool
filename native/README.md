@@ -43,3 +43,5 @@ node.x、node.y 为当前路由器坐标，pkt.src.x、pkt.src.y 和 pkt.dst.x�
 ## 统一路由策略
 
 路由器侧栏的路由策略入口可选择自动、仅静态表、自定义程序。一台路由器只维护一份程序，按顺序匹配，使用 input.link 和 input.vc 限定输入。global int count = 0; 在路由器内共享，state int count = 0; 每个物理输入独立，vc int count = 0; 每个输入通道独立。on_grant 只在包头授权后执行。最多 8 个声明、全仿真 32768 个状态实例。网页导入旧版 JSON 时将共享 state 迁移为 global，新程序使用 scopeVersion 2。
+
+仿真前点击默认结构的 FIFO 修改深度（1–4096 Flit），与对应链路配置同步。单通道 Valid/Ready 用 single_depth，默认 1。编号通道用 vc_depths。

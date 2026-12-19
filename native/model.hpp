@@ -233,7 +233,7 @@ struct Run {
             if(ready&&vs.empty())vs.push_back(nullptr);
             if(vs.empty())plan["warnings"].push_back(id+" 未配置 VC");
             for(auto& v:vs){
-                int val=vc(v),cap=val<0?1:num(l.at("vc_depths").at(to_string(val)),1,4096);
+                int val=vc(v),cap=val<0?num(l.value("single_depth",J(1)),1,4096):num(l.at("vc_depths").at(to_string(val)),1,4096);
                 require(!ids.count({id,val}));
                 int i=k.channel(idx,cap,source.empty()?endpoints.count(a):source==a,endpoints.count(b),ready&&l.value("ready_scope","shared")=="shared");
                 require(i>=0);ids[{id,val}]=i;channels.push_back({id,a,b,val});

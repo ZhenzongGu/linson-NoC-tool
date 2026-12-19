@@ -98,7 +98,12 @@
      const b=button(paper,name(i),()=>{
        if(inspecting||standard){
          if(queue>=0){pick=i;draw();window.bufferView.inspect(queue);}
-         else if(fifo&&!window.bufferView.active())window.bufferView.empty(node.id+" · FIFO · "+label(p),p.depth);
+         else if(fifo&&!window.bufferView.active())window.bufferView.empty(node.id+" · FIFO · "+label(p),p.depth,depth=>{
+           const link=byId(p.link);
+           if(p.vc===null)link.single_depth=depth;
+           else link.vc_depths[p.vc]=depth;
+           p.depth=depth;persist();draw();msg("已保存 "+label(p)+" 的 FIFO 深度："+depth+" Flit");
+         });
          return;
        }
        if(moved)return;
@@ -238,7 +243,7 @@
        const input=i<ni;
        const j=add(input?"FIFO":"Switch",input?182:480,Math.round(((input?i:i-ni)+.5)*span/(input?ni:no))-8);
        if(input){
-         Object.assign(g.parts[j],{link:p.link,vc:p.vc,depth:p.vc===null?1:byId(p.link).vc_depths[p.vc]});
+         Object.assign(g.parts[j],{link:p.link,vc:p.vc,depth:p.vc===null?(byId(p.link).single_depth??1):byId(p.link).vc_depths[p.vc]});
          inputs.set(key(p.link,p.vc),j);g.wires.push([i,j]);
        }else{outputs.set(key(p.link,p.vc),j);g.wires.push([j,i]);}
      });
