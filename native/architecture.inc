@@ -53,7 +53,7 @@
    graph.parts.forEach((p,i)=>{if(keep(p,i)){map.set(i,parts.length);parts.push(p);}});
    return {enabled:graph.enabled,parts,wires:graph.wires.filter(([a,b])=>map.has(a)&&map.has(b)).map(([a,b])=>[map.get(a),map.get(b)])};
  }
- let inspecting=false;
+ let inspecting=false,standard=false,version=0;
  const originalIndex=new WeakMap();
  function populate(old){
    const parts=[],indices=new Map(),remap=new Map();
@@ -82,7 +82,7 @@
    paper.innerHTML='<svg width="1480" height="900"><defs><marker id="arch-arrow" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#12675b"/></marker></defs></svg>';
    const right=Math.max(656,...g.parts.filter(p=>!fixed(p)).map(p=>p.x+132));
    const ni=g.parts.filter(p=>p.type==="Input").length,no=g.parts.filter(p=>p.type==="Output").length;
-   const span=Math.max(80*Math.max(ni,no),...g.parts.filter(p=>!fixed(p)).map(p=>p.y+48));
+   const span=standard?80*Math.max(ni,no):Math.max(80*Math.max(ni,no),...g.parts.filter(p=>!fixed(p)).map(p=>p.y+48));
    let ai=0,ao=0;
    for(const p of g.parts){
      if(p.type==="Output"){p.x=right;p.y=Math.round((ao+++.5)*span/no)-8;}
@@ -93,7 +93,7 @@
    const svg=paper.querySelector("svg");svg.setAttribute("height",height);svg.setAttribute("width","100%");
    lines();props.replaceChildren();
    g.parts.forEach((p,i)=>{
-     const queue=inspecting?window.bufferView.find(p,node.id,originalIndex.get(p)):-1;
+     const queue=inspecting&&window.bufferView.active()?window.bufferView.find(p.type==="Buffer"?{...p,type:"Input"}:p,node.id,originalIndex.get(p)):-1;
      const b=button(paper,name(i),()=>{
        if(inspecting){if(queue>=0){pick=i;draw();window.bufferView.inspect(queue);}return;}
        if(moved)return;
@@ -106,6 +106,13 @@
      const place=()=>{b.style.left=p.x+"px";b.style.top=p.y+"px";};place();
      let d,moved=false;
      if(inspecting){
+       if(standard){
+         b.style.opacity="1";
+         if(p.type==="Buffer"){
+           b.className="part storage";small.textContent=label(p)+" · 深度 "+p.depth;
+         }
+         if(p.type==="Switch")small.textContent="输出仲裁";
+       }
        if(queue>=0){b.classList.add("inspectable");b.title="查看缓冲区内容";}
        else b.disabled=true;
        return;
@@ -121,6 +128,7 @@
      b.onlostpointercapture=()=>d=null;
    });
    if(inspecting){
+     if(standard){msg((node.program?"连线表示程序候选输出，实际路径由程序决定。":"连线表示允许的转发路径。")+"同一物理输出的 VC 共享仲裁，Switch 不额外缓存。"+(window.bufferView.active()?"点击 Buffer 查看队列。":"运行仿真后可查看队列。"));return;}
      msg(!g.enabled&&node.architecture?.parts?.length?"当前仿真使用默认路由器。图中的自定义结构仅为草稿，启用后需重新运行才能查看其队列。":"点击输入缓冲、FIFO、Register 或带寄存槽的合并组件查看内容。");return;
    }
    msg(from>=0?"点击目标组件完成连接。":"拖动组件布局，选中后点击「从这里连线」。自定义模式使用定向端点流量，替代该节点的路由程序及转换表。");
@@ -182,17 +190,44 @@
    if(!confirm("启用后将重置当前仿真。请使用端点流量重新运行。确定启用？"))return;
    mode.value="custom";$("arch-save").onclick();
  });
- function openGraph(router,read){
-   node=router;inspecting=read;
+ const draft=button($("arch-cancel").parentElement,"查看草稿",()=>openGraph(node,true,!standard));
+ async function openGraph(router,read,showDefault=read&&!router.architecture?.enabled){
+   const rev=++version;
+   node=router;inspecting=read;standard=showDefault;
    if(read)window.bufferView.pause();
    dialog.classList.toggle("inspecting",read);edit.hidden=!read;$("arch-cancel").textContent=read?"关闭":"取消";
-   populate(JSON.parse(JSON.stringify(node.architecture||{parts:[],wires:[]})));
-   enable.hidden=!(read&&!g.enabled&&node.architecture?.parts?.length);
+   populate(JSON.parse(JSON.stringify((!standard&&node.architecture)||{parts:[],wires:[]})));
+   draft.hidden=!(read&&!node.architecture?.enabled&&node.architecture?.parts?.length);
+   draft.textContent=standard?"查看草稿":"查看默认结构";
+   enable.hidden=standard||!(read&&!g.enabled&&node.architecture?.parts?.length);
    paper.parentElement.scrollTo(0,0);
-   mode.value=g.enabled?"custom":"default";pick=from=-1;$("arch-title").textContent=node.id+" 内部结构";draw();dialog.showModal();
+   mode.value=g.enabled?"custom":"default";pick=from=-1;$("arch-title").textContent=node.id+(standard?" 默认结构":" 内部结构");
+   if(standard){
+     const ports=g.parts.slice(),ni=channels("Input").length,no=ports.length-ni;
+     const span=Math.max(ni,no)*80,inputs=new Map(),outputs=new Map();
+     const key=(l,v)=>JSON.stringify([l,v??-1]);
+     ports.forEach((p,i)=>{
+       const input=i<ni;
+       const j=add(input?"Buffer":"Switch",input?182:480,Math.round(((input?i:i-ni)+.5)*span/(input?ni:no))-8);
+       if(input){
+         Object.assign(g.parts[j],{link:p.link,vc:p.vc,depth:p.vc===null?1:byId(p.link).vc_depths[p.vc]});
+         inputs.set(key(p.link,p.vc),j);g.wires.push([i,j]);
+       }else{outputs.set(key(p.link,p.vc),j);g.wires.push([j,i]);}
+     });
+     draw();if(!dialog.open)dialog.showModal();
+     try{
+       const paths=await request("/check",{model,preview:node.id});
+       if(rev!==version||!dialog.open)return;
+       for(const [a,x,b,y] of paths)g.wires.push([inputs.get(key(a,x)),outputs.get(key(b,y))]);
+       draw();
+       if(!paths.length)msg("暂无可用转发路径，请检查外部链路、VC 和转换表。");
+     }catch(e){if(rev===version)msg(e.message);}
+     return;
+   }
+   draw();if(!dialog.open)dialog.showModal();
  }
  window.openStorage=router=>openGraph(router,true);
- entry.onclick=()=>openGraph(routerAt(selected),window.bufferView.active());
+ entry.onclick=()=>openGraph(routerAt(selected),window.bufferView.active()||!routerAt(selected).architecture?.enabled);
  $("arch-cancel").onclick=()=>dialog.close();
  $("arch-save").onclick=async()=>{
    g.enabled=mode.value==="custom";

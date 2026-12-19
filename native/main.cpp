@@ -92,6 +92,7 @@ void handle(int fd){
     }
     if(path=="/check"){
         auto run=make_unique<Run>();run->init(req,true);
+        if(req.contains("preview"))return reply(fd,200,"application/json",run->plan.at("paths").dump());
         return reply(fd,200,"application/json","{}");
     }
     bool fresh=id.empty();

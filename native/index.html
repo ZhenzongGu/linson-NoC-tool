@@ -611,7 +611,7 @@ function render(){
     }
     node.onclick=()=>{ if(!moved) selectRouter(router); moved=false; };
     node.ondblclick=()=>{if(connecting)return;
-      if(router.kind==="router"&&window.bufferView?.active())window.openStorage(router);
+      if(router.kind==="router"&&window.bufferView)window.openStorage(router);
       else openMappings(router,router.kind==="endpoint");
     };
     node.onpointerdown=event=>{

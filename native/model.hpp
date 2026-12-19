@@ -226,16 +226,17 @@ struct Run {
                 plan["queues"].push_back({{"link",id},{"vc",v},{"ready",ready},{"cap",cap}});
             }
         }
-        if(check){
+        bool preview=check&&req.contains("preview");
+        if(check&&!preview){
             if(req.contains("graph"))architecture(req.at("id"),req.at("graph"));
             else if(!req.contains("checkReceive"))compile(req.at("id"),req.at("program"));
             return;
         }
-        for(auto &n:ns)if(n.contains("architecture")&&n.at("architecture").value("enabled",false)){
+        if(!preview)for(auto &n:ns)if(n.contains("architecture")&&n.at("architecture").value("enabled",false)){
             require(source=="@traffic","使用自定义内部结构时，请先添加端点流量并选择按端点流量配置");
             architecture(n.at("id"),n.at("architecture"));
         }
-        cycles=num(req.at("settings").at(0),1);period=num(req.at("settings").at(1),1);duration=num(req.at("settings").at(2));
+        if(!preview){cycles=num(req.at("settings").at(0),1);period=num(req.at("settings").at(1),1);duration=num(req.at("settings").at(2));}
         edges.resize(k.count);back.resize(k.count);
         auto connect=[&](int i,int j,int kind){
             require(k.relation(i,j,kind)==0,"转换总数超限");if(!kind)edges[i].push_back(j);
@@ -243,6 +244,7 @@ struct Run {
         for(auto [i,j]:internalEdges)connect(i,j,0);
         for(auto& n:ns){
             string id=n.at("id");if(custom.count(id))continue;
+            if(preview&&id!=req.at("preview"))continue;
             if(n.contains("program")&&n.at("program")!="")compile(id,n.at("program"));
             for(string field:{"vc_mappings","dependencies"})if(n.contains(field))for(auto& r:n.at(field)){
                 int i=lookup(r.at("from_link"),vc(r.at("in_vc"))),j=lookup(r.at("to_link"),vc(r.at("out_vc")));
@@ -265,6 +267,12 @@ struct Run {
             if(!q.sink&&edges[i].empty())missing++;
             total+=edges[i].size();require(total<=262144,"候选路径过多");
             for(int j:edges[i])back[j].push_back(i);
+        }
+        if(preview){
+            auto &paths=plan["paths"]=J::array();
+            for(int i=0;i<k.count;i++)if(channels[i].b==req.at("preview"))
+                for(int j:edges[i])paths.push_back({channels[i].id,channels[i].v,channels[j].id,channels[j].v});
+            return;
         }
         if(source=="@traffic"){
             for(auto& n:ns)if(n.contains("traffic"))for(auto &t:n.at("traffic"))addFlow(n.at("id"),t);
