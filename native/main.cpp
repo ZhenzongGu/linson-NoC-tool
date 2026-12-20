@@ -117,7 +117,8 @@ void handle(int fd){
             session->run->init(req,false);
         }
         auto &run=*session->run;
-        res=run.advance(req.value("single",false),req.value("watch",-1),req.value("inspect",false));
+        res=run.advance(req.value("single",false),req.value("watch",-1),req.value("inspect",false),
+                        req.value("dump",false),req.value("stopAt",0),req.value("stall",0));
         if(fresh)res["plan"]=run.plan;
         res["session"]=id;
         lock_guard guard(registry);

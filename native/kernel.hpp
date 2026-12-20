@@ -205,9 +205,13 @@ void consume(Queue& a){
     }
     a.taken=true;
 }
+// Observations refer to the head before commit. No extra route evaluations.
+struct Decision {int target=-1,out=-1,flow=-1,seq=-1; const char *reason="";};
+Decision lastDecision[Channels];
 void step(int period,int limit) {
     for(int i=0;i<count;i++){
         auto &a=q[i];
+        lastDecision[i]=Decision{};
         ejected[a.link]=busy[a.link]=false;
         a.taken=a.pushed=false;
         a.gated=rxHeld[i]=a.sink&&a.used&&!accepts(i);
@@ -233,23 +237,37 @@ void step(int period,int limit) {
                 if(out==m.out){winner[m.out]=i+1;break;}
             }
         }
-        auto transfer=[&](int i,int out){return (!winner[out]||winner[out]==i+1)&&grant(out);};
+        auto transfer=[&](int i,int out){
+            auto &d=lastDecision[i];d.out=out;
+            if(winner[out]&&winner[out]!=i+1)d.reason="arbitration";
+            else if(!available(out))d.reason=q[out].used>=q[out].capacity?"full":"shared_backpressure";
+            else if(busy[q[out].link])d.reason="link_busy";
+            else return grant(out);
+            return false;
+        };
         for(int j=0;j<count;j++){
             int i=(tick+j)%count;
             auto &a=q[i];
-            if(!a.used || a.gated || (a.sink&&ejected[a.link]))continue;
+            if(!a.used)continue;
             int pos=front(i);
             auto &f=flows[owner[pos]];
+            auto &d=lastDecision[i];d.flow=owner[pos];d.seq=serial[base[i]+head[i]];
+            if(a.gated){d.reason=rxHeld[i]?"receiver":"dependency";continue;}
+            if(a.sink&&ejected[a.link]){d.reason="sink_busy";continue;}
             if(programmed){
                 int k=owner[pos],s=serial[base[i]+head[i]],id=s/f.length+1;
                 bool first=s%f.length==0,last=s%f.length==f.length-1;
                 if(a.sink){
                     if(i==route[f.end-1]||decide(i,k,id,false)==-2){consume(a);f.done++;delivered++;}
+                    if(!a.taken)d.reason="wrong_destination";
                     continue;
                 }
                 int target=first?destination(i,k,id):targetLock[i];
                 int out=first?localNext(i,target):locked[i]-1;
-                if(out<0 || reserved[out]!=(first?0:i+1) || !transfer(i,out))continue;
+                d.target=target;d.out=out;
+                if(out<0){d.reason="no_route";continue;}
+                if(reserved[out]!=(first?0:i+1)){d.reason="reserved";continue;}
+                if(!transfer(i,out))continue;
                 consume(a);pending[out]=pos;inSerial[out]=s;
                 if(out>=physical)targetIn[out]=target;
                 if(first){targetLock[i]=target;if(nodeOf[i])decide(i,k,id,true);}
@@ -286,7 +304,10 @@ void step(int period,int limit) {
     for(int j=0;j<nr;j++){
         auto r=rules[(tick+j)%nr];
         auto &a=q[r.in];
-        if(r.kind!=1 && a.used && !a.taken && !a.gated && !(a.sink&&ejected[a.link]) && grant(r.out)){
+        if(r.kind!=1 && a.used && !a.taken && !a.gated && !(a.sink&&ejected[a.link])){
+            auto &d=lastDecision[r.in];d.out=r.out;
+            if(!grant(r.out)){d.reason=available(r.out)?"link_busy":(q[r.out].used>=q[r.out].capacity?"full":"shared_backpressure");continue;}
+            d.reason="";
             consume(a);
             if(storage<=MaxSlots){
                 pending[r.out]=front(r.in);

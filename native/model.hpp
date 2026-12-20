@@ -397,16 +397,77 @@ struct Run {
         auto label=[](string s,int v){return s+" / "+(v<0?"单通道":to_string(v));};
         plan["flows"].push_back({{"source",label(a,x)+" · Flag "+to_string(flag)},{"destination",label(b,y)},{"args",{0,0,0,packets}},{"origin",label(a,x)},{"flag",flag},{"length",len}});
     }
-    J advance(bool single,int watch=-1,bool inspect=false){
+    struct Frame {
+        int tick,sent,done,idle;
+        vector<int> pushed,taken,stalled;
+    };
+    Frame history[20];
+    void record(){
+        auto &h=history[(k.tick-1)%20];
+        h.tick=k.tick;h.sent=k.injected;h.done=k.delivered;h.idle=k.idle;
+        h.pushed.clear();h.taken.clear();h.stalled.clear();
+        for(int i=0;i<k.count;i++){
+            const auto &q=k.q[i];
+            if(q.pushed)h.pushed.push_back(i);
+            if(q.taken)h.taken.push_back(i);
+            if(q.stalled)h.stalled.push_back(i);
+        }
+    }
+    J diagnostic(){
+        J info={{"cycle",k.tick},{"history",J::array()},{"lastStep",J::array()},
+                {"arbiters",J::array()},{"candidates",J::array()},{"reservations",J::array()}};
+        for(int t=max(0,k.tick-20);t<k.tick;t++){
+            const auto &h=history[t%20];
+            info["history"].push_back({{"cycle",h.tick},{"injected",h.sent},{"delivered",h.done},{"idle",h.idle},
+                {"enqueued",h.pushed},{"dequeued",h.taken},{"stalled",h.stalled}});
+        }
+        for(int i=0;i<k.count;i++){
+            if(!edges[i].empty())info["candidates"].push_back({i,edges[i]});
+            const auto &q=k.q[i];
+            if(k.reserved[i])info["reservations"].push_back({i,k.reserved[i]});
+            if(!q.stalled&&!q.taken)continue;
+            auto &d=k.lastDecision[i];
+            int target=d.target;
+            if(k.nf&&!k.programmed&&d.out>=0){
+                auto &f=k.flows[d.flow];
+                for(int j=f.start;j+1<f.end;j++)if(k.route[j]==i){
+                    for(int z=j+1;z<f.end;z++)if(k.route[z]<k.physical){target=k.route[z];break;}
+                    break;
+                }
+            }
+            string reason=d.reason;
+            if(q.stalled&&reason.empty())reason=k.rxHeld[i]?"receiver":q.gated?"dependency":q.sink?"sink_busy":"no_route";
+            info["lastStep"].push_back({{"queue",i},{"target",target},{"next",d.out},{"flow",d.flow},
+                {"serial",d.seq},{"moved",q.taken},{"blockedBy",reason}});
+        }
+        for(auto &m:k.merges){
+            vector<int> inputs(m.inputs,m.inputs+m.size),requests;
+            for(int i:inputs)if(k.lastDecision[i].out==m.out)requests.push_back(i);
+            info["arbiters"].push_back({{"output",m.out},{"inputs",inputs},{"requests",requests},
+                {"selected",k.winner[m.out]-1},{"granted",k.q[m.out].pushed},
+                {"roundRobin",m.rotate},{"nextCursor",m.cursor}});
+        }
+        return info;
+    }
+    J advance(bool single,int watch=-1,bool inspect=false,bool dump=false,int stopAt=0,int stall=0){
         int batch=single?1:min((cycles+99)/100,max(1,100000/(k.count+k.nr+k.pc+k.nf+1)));
-        if(!inspect)for(int i=0;i<batch&&k.tick<cycles;i++)k.step(period,duration);
+        string trigger;
+        if(!inspect)for(int i=0;i<batch&&k.tick<cycles;i++){
+            k.step(period,duration);record();
+            if(k.tick==stopAt)trigger="cycle";
+            else if(stall>0&&k.idle==stall)trigger="stall";
+            if(!trigger.empty())break;
+        }
         J res={{"flows",J::array()},{"states",J::array()},{"stats",J::array()}};
+        bool capture=dump||!trigger.empty()||k.tick==cycles;
+        if(capture)res["diagnostic"]=diagnostic();
+        if(!trigger.empty())res["trigger"]=trigger;
         // Only transmit the selected FIFO while running. Preserve all final queues
         // in the client before the server releases the completed session.
         res["buffers"]=J::object();
         res["traceable"]=k.storage<=Kernel::MaxSlots;
         if(k.storage<=Kernel::MaxSlots)for(int i=0;i<k.count;i++){
-            if(i!=watch&&k.tick!=cycles)continue;
+            if(i!=watch&&!capture)continue;
             auto &q=k.q[i];
             if(!q.used)continue;
             auto &items=res["buffers"][to_string(i)]=J::array();

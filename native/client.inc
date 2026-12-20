@@ -1,19 +1,60 @@
   let busy=false;
+  const dumpStatus=s=>$("dump-status").textContent=s;
+  function downloadSnapshot(data,reason){
+    const [cycle,injected,delivered,idle]=data.stats[0];
+    const queues=plan.queues.map((q,i)=>{
+      const [used,free,enqueued,dequeued,blockedCycles,stalled,ready,receiverHeld]=data.stats[i+1];
+      return {...q,index:i,used,free,enqueued,dequeued,blockedCycles,stalled,readyNow:ready,
+        receiverHeld,headValid:used>0,flits:data.traceable?(data.buffers[i]||[]):null};
+    });
+    const doc={format:"noc-diagnostic-v1",reason,cycle,injected,delivered,idle,
+      model,source:$("sim-source").value,settings,traceable:data.traceable,
+      notes:["Queue and flow indices start at 0. -1 means none. Snapshot after commit; lastStep describes the preceding transfer attempt.",
+        "flits: FIFO head first, flat pairs [flow index (or source queue without flows), zero-based flit serial]. Divide by flow length for zero-based packet index.",
+        "candidates: [input queue, output queue indices]. reservations: [queue, owner]; positive = queue+1, negative = -(flow+1).",
+        "ready is protocol type; readyNow is queue availability; headValid means nonempty. No RTL waveform.",
+        "history lists changed or stalled queues per cycle. Totals are Flits."],
+      queues,warnings:plan.warnings,states:plan.states.map((name,i)=>({name,value:data.states[i]})),
+      flows:plan.flows.map((f,i)=>({...f,counts:data.flows[i]})),...data.diagnostic};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(doc)],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="noc-snapshot-"+cycle+"-"+reason+".json";
+    a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    dumpStatus("周期 "+cycle+" · "+({manual:"手动",cycle:"指定周期",stall:"连续无进展"}[reason])+"快照已生成"+(data.traceable?"":"（超过追踪容量，未含 Flit 明细）"));
+  }
+  $("dump-now").onclick=async()=>{
+    pause();const ver=revision;
+    while(busy&&ver===revision)await new Promise(resolve=>setTimeout(resolve,20));
+    if(ver!==revision)return;
+    if(!sim||!snapshot)return dumpStatus("请先运行或单步。");
+    busy=true;
+    try{
+      const data=snapshot.diagnostic?snapshot:await request("/run",{session:sim.id,inspect:true,dump:true});
+      if(ver===revision)downloadSnapshot(data,"manual");
+    }catch(e){dumpStatus(e.message);}finally{busy=false;}
+  };
   async function start(single){
     if(timer){pause();if(!single)return;}
     if(busy||sim&&sim.statValue(-1,0)>=settings[0])return;
+    for(const id of ["dump-cycle","dump-stall"])if(!$(id).reportValidity())return;
+    if(+$("dump-cycle").value>+$("sim-cycles").value)return dumpStatus("指定周期超过仿真周期。");
+    dumpStatus("");
     const version=revision;
     if(!single)$("sim-run").textContent="暂停";
     async function advance(){
       busy=true;
       try{
         if(!sim)configure();
-        const data=await request("/run",{...(sim?{session:sim.id}:{model:validate(model),source:$("sim-source").value,settings}),single,watch});
+        const data=await request("/run",{...(sim?{session:sim.id}:{model:validate(model),source:$("sim-source").value,settings}),single,watch,
+          stopAt:$("dump-cycle").valueAsNumber||0,stall:$("dump-stall").valueAsNumber||0});
         if(version!==revision){request("/close",{session:data.session}).catch(()=>{});return;}
         if(data.plan)plan=data.plan;
         sim={id:data.session,statValue:(i,j)=>data.stats[i+1][j],flowValue:(i,j)=>data.flows[i][j],stateValue:i=>data.states[i]};
         show();
         snapshot=data;
+        if(data.trigger){
+          pause();
+          try{downloadSnapshot(data,data.trigger);}catch(e){dumpStatus(e.message);}
+        }
         if($("fifo-view").open)drawBuffer();
         if(timer&&data.stats[0][0]<settings[0])timer=setTimeout(advance,80);
       }catch(e){if(version===revision){pause();sim=null;report(e.message);$("fifo-view").close();}}

@@ -93,6 +93,13 @@ body.focus main>.toolbar{margin-bottom:5px;padding:5px}
 <label class="field">注入周期数（0 为持续）<input type="number" id="sim-duration" value="0" min="0" max="1000000"></label>
 <button id="sim-run" class="primary">运行</button><button id="sim-step">单步</button><button id="sim-reset">重置</button>
 </div>
+<div class="toolbar">
+<button id="dump-now">导出快照</button>
+<label class="field">指定周期自动导出<input id="dump-cycle" type="number" min="1" max="1000000" placeholder="不启用"></label>
+<label class="field">连续无进展周期数<input id="dump-stall" type="number" min="1" max="1000000" placeholder="不启用"></label>
+<span class="hint">导出时暂停，包含当前队列和最近 20 周期活动。无进展不一定是死锁。</span>
+<span id="dump-status" role="status"></span>
+</div>
 <strong id="sim-stats"></strong><output id="route-state"></output><p id="sim-status" role="status" class="hint"></p>
 <section id="load-panel" hidden><h2>路由器负载</h2>
 <p class="hint">节点百分比为当前输入缓冲占用率。低于 50% 为绿色，达到 50% 为橙色，达到 80% 为红色。选中节点查看输入明细。</p>

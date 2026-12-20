@@ -125,6 +125,7 @@
     $("sim-run").textContent="运行";
   }
   function reset(){
+    $("dump-status").textContent="";
     watch=-1;snapshot=null;inspectVersion++;viewer.close();
     loads.clear();$("load-panel").hidden=true;paintLoad();
     $("route-state").textContent="";
