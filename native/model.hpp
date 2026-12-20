@@ -322,9 +322,11 @@ struct Run {
                 for(auto [dest,next]:paths)
                     require(find(allowed.begin(),allowed.end(),dest)!=allowed.end(),
                             ch.b+" 内部连线没有对应路由："+port(i)+" → "+port(dest)+"。请断开该路径或修改路由策略。");
-                size_t prior=allowed.size();
-                allowed.erase(remove_if(allowed.begin(),allowed.end(),[&](int j){return !paths.count(j);}),allowed.end());
-                if(allowed.size()!=prior)plan["warnings"].push_back(ch.b+" 输入 "+ch.id+" 的部分候选输出没有内部通路");
+                // Only the read-only wiring preview may show a partial graph.
+                if(preview&&!graphCheck){
+                    allowed.erase(remove_if(allowed.begin(),allowed.end(),[&](int j){return !paths.count(j);}),allowed.end());
+                }else for(int dest:allowed)if(!paths.count(dest))
+                    throw runtime_error(ch.b+" 内部结构缺少路由通路："+port(i)+" → "+port(dest)+"。请补接或按路由策略重新生成结构。");
             }
             if(!q.sink&&edges[i].empty())missing++;
             total+=edges[i].size();require(total<=262144,"候选路径过多");

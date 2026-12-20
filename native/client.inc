@@ -34,7 +34,7 @@
 async function request(path,body){
   const res=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const data=await res.json();
-  if(!res.ok)throw Error(data.error||"仿真请求失败");
+  if(!res.ok)throw Object.assign(Error(data.error||"仿真请求失败"),{status:res.status});
   return data;
 }
 (()=>{

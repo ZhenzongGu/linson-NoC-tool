@@ -41,12 +41,16 @@
  <div class="work"><div class="palette" id="arch-palette"><b>添加组件</b></div>
  <div class="sheet"><div id="arch-paper"></div></div>
  <div class="props" id="arch-props"></div></div>
- <div class="foot"><span class="hint" id="arch-msg" role="status"></span><button class="primary" id="arch-save">保存结构</button></div>`;
+ <div class="foot"><span class="hint" id="arch-msg" role="status"></span><button id="arch-draft">仅保存草稿</button><button class="primary" id="arch-save">保存并应用</button></div>`;
  const types=["Input","Output","FIFO","Register","DEMUX","MUX","Arbiter"];
  const help=["绑定外部输入链路的一个 VC。","绑定外部输出链路的一个 VC。","严格先进先出，每周期最多入队、出队各一次。","单槽寄存器，满时下一周期才可再写入。","按目的端点及 VC 选择可达路径，不复制数据，不额外缓存。","按输入连线添加顺序固定优先，内含一个输出寄存槽。","轮询可发送的输入，成功后轮换，内含一个输出寄存槽。"];
  let node,g,pick=-1,from=-1;
  const paper=$("arch-paper"),props=$("arch-props"),mode=$("arch-mode");
- const msg=s=>$("arch-msg").textContent=s;
+ function msg(s,error=false){
+   const el=$("arch-msg");
+   el.textContent=s;el.style.color=error?"#a4271c":"";
+   el.setAttribute("role",error?"alert":"status");
+ }
  const name=i=>fixed(g.parts[i])?g.parts[i].type+" · "+label(g.parts[i]):"#"+(i+1)+" "+g.parts[i].type;
  function channels(type){
    return model.links.filter(l=>(type==="Input"?l.to:l.from)===node.id).flatMap(l=>(isSingleChannel(l)?[null]:l.vc_ids).map(vc=>({link:l.id,vc})));
@@ -109,6 +113,8 @@
    return {cards,pins};
  }
  function draw(){
+   $("arch-draft").hidden=standard||inspecting;
+   $("arch-save").textContent=standard?"使用默认结构":"保存并应用";
    paper.innerHTML='<svg width="1480" height="900"><defs><marker id="arch-arrow" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#12675b"/></marker></defs></svg>';
    const right=Math.max(656,...g.parts.filter(p=>!fixed(p)).map(p=>p.x+132));
    const ni=g.parts.filter(p=>p.type==="Input").length,no=g.parts.filter(p=>p.type==="Output").length;
@@ -336,19 +342,37 @@
    draw();if(!dialog.open)dialog.showModal();
  }
  window.openStorage=router=>openGraph(router,window.bufferView.active());
+ window.editRouterStructure=router=>openGraph(router,false,false);
  entry.onclick=()=>window.openStorage(routerAt(selected));
  $("arch-cancel").onclick=()=>dialog.close();
- $("arch-save").onclick=async()=>{
+ $("arch-save").onclick=()=>saveGraph(false);
+ $("arch-draft").onclick=()=>saveGraph(true);
+ async function saveGraph(draftOnly){
    const graph=standard?customDraft:g;
-   graph.enabled=mode.value==="custom";
+   const rev=version;
    const used=new Set(graph.wires.flat());
    const target=node,copy=JSON.parse(JSON.stringify(subset(graph,(p,i)=>!fixed(p)||used.has(i))));
-   if(!copy.enabled&&copy.parts.length&&!confirm("当前为默认路由器。仅保存草稿，内部 FIFO 和连线不会参与仿真。确定只保存草稿？取消后可选择自定义内部结构。"))return;
+   copy.enabled=!draftOnly&&!standard;
+   if(draftOnly&&target.architecture?.enabled&&!confirm("仅保存草稿会停用当前自定义结构，仿真改用默认结构。继续吗？"))return;
+   if(standard&&copy.parts.length&&!confirm("使用默认结构并保留自定义草稿？"))return;
    if(copy.parts.length>64)return msg("已接线端口与内部组件合计不能超过 64 个");
+   if(copy.wires.length>256)return msg("内部连线不能超过 256 条",true);
+   const snapshot=JSON.stringify(graph);
+   let reason="";
    try{
-     if(copy.enabled||copy.wires.length)await request("/check",{model,id:target.id,graph:copy});
-     if(node!==target||!dialog.open)return;
-     target.architecture=copy;persist();renderDetails();dialog.close();say(target.id+(copy.enabled?" 已启用自定义结构，请按端点流量运行":" 使用默认路由器，自定义结构未启用"));
-   }catch(e){msg(e.message);}
- };
+     if(!standard||copy.parts.length)await request("/check",{model,id:target.id,graph:copy});
+   }catch(e){
+     if(e.status!==400)return msg("无法校验，尚未保存。"+e.message,true);
+     reason=e.message;copy.enabled=false;
+   }
+   if(node!==target||!dialog.open||rev!==version)return;
+   if(snapshot!==JSON.stringify(graph))return msg("结构已变化，请重新保存。",true);
+   graph.enabled=copy.enabled;
+   target.architecture=copy;persist();renderDetails();
+   if(reason){
+     const warning="已保存为草稿，未应用。当前使用默认结构。"+reason;
+     msg(warning,true);say(warning);$("arch-cancel").textContent="关闭";return;
+   }
+   dialog.close();say(target.id+(copy.enabled?" 已启用自定义结构，请按端点流量运行":" 使用默认结构，自定义结构未启用"));
+ }
 })();

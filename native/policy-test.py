@@ -20,6 +20,12 @@ reject("/check",dict(model=m,id="R",graph=r["architecture"]))
 reject("/run",dict(model=m,settings=[80,1,0],source="@traffic"))
 r["program"]='state turn = 0;\nif (state.turn == 0) return Route("L1", 0);\nreturn Route("L2", 0);\non_grant state.turn ^= 1;'
 assert run()==[10,6,4,10,4]
+full=r["architecture"]
+r["architecture"]=dict(enabled=True,parts=[parts[0],parts[2]],wires=[[0,1]])
+reject("/check",dict(model=m,id="R",graph=r["architecture"]))
+reject("/run",dict(model=m,settings=[80,1,0],source="@traffic"))
+assert call(dict(model=m,preview="R",effective=True),"/check")==[["L0",0,"L2",0]]
+r["architecture"]=full
 r["program"]='if (input.link == "L0") return Route("L2", 0);\nreturn Route("L1", 0);'
 assert call(dict(model=m,preview="R"),"/check")==[["L0",0,"L2",0]]
 reject("/check",dict(model=m,id="R",graph=r["architecture"]))

@@ -25,7 +25,7 @@
   panel.append(edit);
   edit.onclick=async()=>{
     await $("program-save").onclick();
-    if(!$("program").open)window.openStorage(node);
+    if(!$("program").open)window.editRouterStructure(node);
   };
   function message(s){
     body.replaceChildren();const cell=body.insertRow().insertCell();cell.colSpan=6;cell.textContent=s;
@@ -100,16 +100,31 @@
     mode.value="custom";mode.onchange();editor.value=sample(id==="program-credit");
   };
   $("program-save").onclick=async()=>{
+    const target=node,next={...node};
+    let warning="";
     if(mode.value==="custom"){
       const program=editor.value.trim();
       if(!program){error.textContent="请输入路由程序";return;}
       try{await request("/check",{model,id:node.id,program});}
       catch(e){error.textContent=e.message;return;}
-      node.program=program;node.scopeVersion=2;delete node.savedProgram;
+      next.program=program;next.scopeVersion=2;delete next.savedProgram;
     }else{
-      if(node.program)node.savedProgram=node.program;
-      delete node.program;node.strictMappings=mode.value==="strict";
+      if(node.program)next.savedProgram=node.program;
+      delete next.program;next.strictMappings=mode.value==="strict";
     }
+    if(next.architecture?.enabled){
+      const routers=model.routers.map(r=>r===target?next:r);
+      try{await request("/check",{model:{...model,routers},id:target.id,graph:next.architecture});}
+      catch(e){
+        if(e.status!==400){error.textContent=e.message;return;}
+        next.architecture={...next.architecture,enabled:false};
+        warning=e.message+" 路由策略已保存，自定义结构已转为草稿，当前使用默认结构。";
+      }
+    }
+    if(node!==target||!$("program").open)return;
+    delete target.program;delete target.savedProgram;
+    Object.assign(target,next);
     persist();renderDetails();$("program").close();
+    if(warning){say(warning);alert(warning);}
   };
 })();
