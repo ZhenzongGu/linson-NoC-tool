@@ -81,7 +81,7 @@ async function request(path,body){
 (()=>{
   const button=document.createElement("button"),mode=$("rx-mode"),value=$("rx-value");
   $("endpoint-flow").after(button);
-  let node;
+  let node,draft;
   function update(){
     const n=routerAt(selected);
     button.hidden=n?.kind!=="endpoint";
@@ -99,8 +99,11 @@ async function request(path,body){
     $("rx-error").textContent="";
     $("rx-note").textContent=m==="periodic"?"从周期 0 开始，每隔指定周期允许消费一次。":m==="random"?"同一链路的所有 VC 共用一次随机判定，使用固定种子。":m==="burst"?"仅成功消费时计数，达到指定数量后暂停。":"";
   };
-  button.onclick=()=>{
-    node=routerAt(selected);const cfg=node.receive||{};
+  button.onclick=()=>window.openReceiver(routerAt(selected));
+  window.openReceiver=target=>{
+    node=target;const cfg=node.receive||{};
+    draft={...node,dependencies:[...(node.dependencies||[])]};
+    openMappings(draft,true);
     $("rx-title").textContent=node.id+" 的接收与反压";
     mode.value=cfg.mode||"always";mode.onchange();
     value.value=cfg.value??value.value;$("rx-pause").value=cfg.pause??10;
@@ -112,11 +115,12 @@ async function request(path,body){
     if(!$("rx-param").hidden){if(!value.reportValidity())return;cfg.value=value.valueAsNumber;}
     if(cfg.mode==="burst"){if(!$("rx-pause").reportValidity())return;cfg.pause=$("rx-pause").valueAsNumber;}
     if(cfg.mode==="program")cfg.code=$("rx-code").value;
-    const target=node;
+    const target=node,editing=draft,dependencies=draft.dependencies.slice();
     try{
       await request("/check",{checkReceive:true,model:{routers:[{...target,receive:cfg}],links:[]}});
       if(!$("rx").open||node!==target)return;
-      target.receive=cfg;persist();update();$("rx").close();
+      if(editing!==draft||!$("rx").open)return;
+      target.receive=cfg;target.dependencies=dependencies;persist();update();$("rx").close();
     }catch(e){$("rx-error").textContent=e.message;}
   };
 })();

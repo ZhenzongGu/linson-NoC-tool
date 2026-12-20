@@ -4,7 +4,7 @@
    const r=routerAt(selected),active=r?.architecture?.enabled;
    entry.hidden=r?.kind!=="router";
    entry.textContent="内部结构 · "+(active?"自定义":r?.architecture?.parts?.length?"默认（有草稿）":"默认");
-   $("program-open").disabled=false;$("edit-mappings").disabled=false;
+   $("program-open").disabled=false;
  }
  window.addEventListener("node-selection",sync);sync();
  const dialog=document.createElement("dialog");

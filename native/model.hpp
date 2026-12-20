@@ -290,6 +290,7 @@ struct Run {
             if(n.value("strictMappings",false))strict.insert(id);
             if(n.contains("program")&&n.at("program")!="")compile(id,n.at("program"));
             for(string field:{"vc_mappings","dependencies"})if(n.contains(field))for(auto& r:n.at(field)){
+                if(field=="vc_mappings"&&endpoints.count(id))continue;
                 int i=lookup(r.at("from_link"),vc(r.at("in_vc"))),j=lookup(r.at("to_link"),vc(r.at("out_vc")));
                 require(channels[i].b==id&&channels[j].a==id);
                 connect(i,j,field=="vc_mappings"?0:r.at("direction")=="input_waits_output"?1:2);

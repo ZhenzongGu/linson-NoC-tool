@@ -82,7 +82,7 @@ body.focus main>.toolbar{margin-bottom:5px;padding:5px}
 <main>
 <div class="toolbar"><label>列 <input id="cols" type="number" min="1" max="6" value="2"></label><label>行 <input id="rows" type="number" min="1" max="6" value="2"></label><button id="mesh">生成 Mesh</button><button id="add">添加路由器</button><button id="add-endpoint">添加端点</button><button id="connect" aria-pressed="false">连接节点</button></div>
 <div class="layout"><section class="card"><div class="bar"><h2>拓扑</h2><div class="meta topology-meta"><span id="counts"></span><span class="wire-key in">入线</span><span class="wire-key out">出线</span></div></div><div id="stage" aria-label="路由器拓扑画布"><canvas id="wires" aria-hidden="true"></canvas><div id="nodes"></div><div id="wire-info" class="wire-info" hidden></div></div></section>
-<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="program-open" hidden>路由程序</button><button id="endpoint-flow" hidden>配置输入流量</button><button id="edit-mappings">编辑 VC 转换</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看相连链路。</p></aside></div>
+<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="program-open" hidden>路由程序</button><button id="endpoint-flow" hidden>配置输入流量</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看相连链路。</p></aside></div>
 <p id="status" role="status">双击连线配置流控。实线表示 Credit，虚线表示 Valid/Ready。</p>
 <section class="card" id="sim-panel">
 <div class="actions"><h2>周期仿真 · C++</h2><span class="hint">每条链路每周期最多传输 1 个 Flit</span><button id="sim-example">载入示例</button></div>
@@ -353,6 +353,10 @@ function validate(model){
     links.set(link.id,link);
   }
   for(const router of model.routers){
+    if(router.kind==="endpoint"&&router.vc_mappings!==undefined){
+      if(router.vc_mappings?.length)router.legacy_vc_mappings=router.vc_mappings;
+      delete router.vc_mappings;
+    }
     syncArchitecturePorts(router,links);
     if(router.dependencies!==undefined){
       if(router.kind!=="endpoint"||!Array.isArray(router.dependencies))throw Error("依赖关系必须是端点上的数组");
@@ -699,7 +703,7 @@ function render(){
     node.onclick=()=>{ if(!moved) selectRouter(router); moved=false; };
     node.ondblclick=()=>{if(connecting)return;
       if(router.kind==="router"&&window.bufferView)window.openStorage(router);
-      else openMappings(router,router.kind==="endpoint");
+      else if(router.kind==="endpoint")window.openReceiver(router);
     };
     node.onpointerdown=event=>{
       if(connecting||event.button!==0) return;
@@ -766,10 +770,8 @@ function renderDetails(){
   const router=routerAt(selected);
   $("details").hidden=!router;$("empty").hidden=!!router;$("remove").disabled=!router;
   $("router-title").textContent=router?nodeKind(router)+" "+router.id:"节点";
-  $("endpoint-flow").hidden=$("edit-dependencies").hidden=router?.kind!=="endpoint";
+  $("endpoint-flow").hidden=router?.kind!=="endpoint";
   $("program-open").hidden=router?.kind!=="router";
-  $("strict-label").hidden=true; $("edit-mappings").hidden=router?.kind==="router";
-  $("strict-mapping").checked=!!router?.strictMappings;
   $("program-open").textContent="路由策略 · "+(router?.program?"自定义程序":router?.strictMappings?"静态路由表":router?.vc_mappings?.length?"静态表 + 自动":"自动");
   if(!router) return;
   $("links").replaceChildren();
@@ -807,16 +809,12 @@ $("direction").onchange=()=>{
     if(!confirm("切换为无依赖将移除 "+mappingRouter.id+" 的全部 "+count+" 条依赖，确定继续？")){
       select.value=select.dataset.previous;return;
     }
-    mappingRouter.dependencies=[];persist();drawMappings();
+    mappingRouter.dependencies=[];drawMappings();
   }
   $("mapping-status").textContent=$("mapping-status").dataset.hint;
   displayDirection(select.value);
 };
-const dependencyButton=document.createElement("button");
-dependencyButton.id="edit-dependencies";
-dependencyButton.textContent="编辑输入输出依赖";
-dependencyButton.onclick=()=>openMappings(routerAt(selected),true);
-$("edit-mappings").before(dependencyButton);
+const ruleForm=$("rule-help").closest(".mapping-form");
 let inputs=[], outputs=[];
 const linkLabel=link=>link.id+" · "+link.from+" → "+link.to;
 const byId=id=>model.links.find(link=>link.id===id);
@@ -854,7 +852,7 @@ function drawMappings(){
     }
     const remove=document.createElement("button");remove.textContent="移除";
     remove.setAttribute("aria-label","移除 "+input.id+" 与 "+output.id+" 的"+ruleName);
-    remove.onclick=()=>{mappingRouter[ruleField]=mappingRouter[ruleField].filter(item=>item!==rule);persist();drawMappings();$("mapping-status").textContent="已移除"+ruleName;
+    remove.onclick=()=>{mappingRouter[ruleField]=mappingRouter[ruleField].filter(item=>item!==rule);if(!dependency)persist();drawMappings();$("mapping-status").textContent="已移除"+ruleName;
       if(dependency&&!mappingRouter.dependencies.length)displayDirection("none");
     };
     row.insertCell().append(remove);
@@ -862,6 +860,9 @@ function drawMappings(){
   if(!list.children.length){const empty=list.insertRow().insertCell();empty.colSpan=dependency?6:5;empty.className="hint";empty.textContent="暂无"+ruleName;}
 }
 function openMappings(router,dependency=false){
+  if(dependency!==(router.kind==="endpoint"))return;
+  $(dependency?"rx-dependencies":"mappings").append(ruleForm);
+  ruleForm.style.padding=dependency?"0":"";
   ruleField=dependency?"dependencies":"vc_mappings";
   ruleName=dependency?"依赖":"转换";
   $("direction-field").hidden=$("direction-heading").hidden=!dependency;
@@ -885,9 +886,9 @@ function openMappings(router,dependency=false){
   if(legacy)hints.push("旧版的本地注入配置已随 JSON 保留，请通过实际连线重新配置转换。");
   $("mapping-status").textContent=$("mapping-status").dataset.hint=hints.join(" ");
   updateMappingVCs();drawMappings();
-  $("mappings").showModal();
+  if(!dependency)$("mappings").showModal();
 }
-$("edit-mappings").onclick=()=>openMappings(routerAt(selected));
+
 $("mapping-in").onchange=$("mapping-out").onchange=updateMappingVCs;
 $("mapping-in-vc").onchange=$("mapping-out-vc").onchange=updateMappingActions;
 $("mapping-add").onclick=()=>{
@@ -897,7 +898,7 @@ $("mapping-add").onclick=()=>{
   if(ruleField==="dependencies")rule.direction=$("direction").value;
   const rules=mappingRouter[ruleField]??=[];
   if(rules.some(item=>mappingKey(item)===mappingKey(rule)&&(ruleField==="vc_mappings"||item.direction===rule.direction))){$("mapping-status").textContent="这条"+ruleName+"已经存在";return;}
-  rules.push(rule);persist();drawMappings();$("mapping-status").textContent="已添加"+ruleName;
+  rules.push(rule);if(ruleField==="vc_mappings")persist();drawMappings();$("mapping-status").textContent="已添加"+ruleName;
 };
 function setVCNote(link,id,note){
   if(note){link.vc_notes??={};link.vc_notes[id]=note;}
@@ -1040,14 +1041,6 @@ $("export").onclick=()=>{
   const url=URL.createObjectURL(new Blob([JSON.stringify(validate(model),null,2)+"\n"],{type:"application/json"}));
   const link=document.createElement("a");link.href=url;link.download="noc-topology.json";link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);say("已导出拓扑和输入 VC 参数");
-};
-const strictLabel=document.createElement("label");
-strictLabel.id="strict-label";
-strictLabel.innerHTML='<input type="checkbox" id="strict-mapping"> 仅允许手动 VC 转换';
-$("edit-mappings").after(strictLabel);
-$("strict-mapping").onchange=e=>{
-  routerAt(selected).strictMappings=e.target.checked;persist();
-  say(e.target.checked?"未配置转换的输入将停止转发":"已恢复默认转发规则");
 };
 const viewport=document.createElement("div");
 viewport.id="viewport";stage.before(viewport);viewport.append(stage);
@@ -1202,8 +1195,9 @@ render();
 <label class="field" id="rx-gap">暂停周期数<input type="number" min="1" max="1000000" id="rx-pause" required></label>
 <div id="rx-script"><textarea id="rx-code" aria-label="接收程序" rows="7" maxlength="4096" style="width:100%;background:#10283b;color:white;padding:12px"></textarea>
 <p class="hint">每行一条，按顺序取第一个匹配结果。可判断 input.vc == 编号或 single，返回 true、false 或 cycle % 周期 == 余数。未匹配时暂停消费。</p></div>
-<p class="hint" id="rx-note"></p><div role="alert" id="rx-error" class="danger"></div>
-<button class="primary" id="rx-save">保存接收策略</button></div></dialog>
+<p class="hint" id="rx-note"></p><section id="rx-dependencies"><h2>输入输出依赖</h2></section>
+<div role="alert" id="rx-error" class="danger"></div>
+<button class="primary" id="rx-save">保存接收策略与依赖</button></div></dialog>
 <style>
 dialog>.bar{cursor:move;touch-action:none;user-select:none;position:sticky;top:0;background:white;z-index:5}
 dialog[data-moved]{margin:0;inset:auto;left:var(--dx);top:var(--dy)}
