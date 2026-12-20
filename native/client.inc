@@ -8,7 +8,7 @@
         receiverHeld,headValid:used>0,flits:data.traceable?(data.buffers[i]||[]):null};
     });
     const doc={format:"noc-diagnostic-v1",reason,cycle,injected,delivered,idle,
-      model,source:$("sim-source").value,settings,traceable:data.traceable,
+      model,source:directed,settings,traceable:data.traceable,
       notes:["Queue and flow indices start at 0. -1 means none. Snapshot after commit; lastStep describes the preceding transfer attempt.",
         "flits: FIFO head first, flat pairs [flow index (or source queue without flows), zero-based flit serial]. Divide by flow length for zero-based packet index.",
         "candidates: [input queue, output queue indices]. reservations: [queue, owner]; positive = queue+1, negative = -(flow+1).",
@@ -44,7 +44,7 @@
       busy=true;
       try{
         if(!sim)configure();
-        const data=await request("/run",{...(sim?{session:sim.id}:{model:validate(model),source:$("sim-source").value,settings}),single,watch,
+        const data=await request("/run",{...(sim?{session:sim.id}:{model:validate(model),source:directed,settings}),single,watch,
           stopAt:$("dump-cycle").valueAsNumber||0,stall:$("dump-stall").valueAsNumber||0});
         if(version!==revision){request("/close",{session:data.session}).catch(()=>{});return;}
         if(data.plan)plan=data.plan;

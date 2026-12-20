@@ -19,7 +19,7 @@ dialog{width:min(620px,calc(100% - 1.5rem));max-height:calc(100dvh - 2rem);borde
 .node:not(.selected) .resize-grip{display:none}
 #sim-panel{margin-top:1rem;padding:1rem;display:grid;gap:.8rem}
 #sim-panel .toolbar{margin:0;align-items:end;border:0;padding:0}
-#sim-panel input{width:7rem}#sim-source{max-width:220px}
+#sim-panel input{width:7rem}
 #sim-panel .mapping-records{max-height:300px;overflow:auto}
 #sim-panel th{position:sticky;top:0}
 #sim-data .stalled td{background:#fff1ed;color:#a92e1f}
@@ -87,10 +87,8 @@ body.focus main>.toolbar{margin-bottom:5px;padding:5px}
 <section class="card" id="sim-panel">
 <div class="actions"><h2>周期仿真 · C++</h2><span class="hint">每条链路每周期最多传输 1 个 Flit</span><button id="sim-example">载入示例</button></div>
 <div class="toolbar">
-<button id="traffic-open">端点流量</button><label class="field">注入来源<select id="sim-source"></select></label>
+<button id="traffic-open">端点流量</button>
 <label class="field">仿真周期<input type="number" id="sim-cycles" value="1000" min="1" max="1000000"></label>
-<label class="field">注入间隔<input type="number" id="sim-period" value="2" min="1" max="1000000"></label>
-<label class="field">注入周期数（0 为持续）<input type="number" id="sim-duration" value="0" min="0" max="1000000"></label>
 <button id="sim-run" class="primary">运行</button><button id="sim-step">单步</button><button id="sim-reset">重置</button>
 </div>
 <div class="toolbar">

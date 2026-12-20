@@ -76,7 +76,7 @@
       !q.internal&&q.link===p.link&&q.vc===p.vc:
       q.internal===id&&q.link===id+" / "+p.type+" #"+(index+1))
   };
-  const fields=["sim-source","sim-cycles","sim-period","sim-duration"];
+  const noTraffic="尚未配置流量。请点击「端点流量」添加发送规则，或载入示例。";
   const report=s=>$("sim-status").textContent=s;
   const info=document.createElement("div");
   info.id="load-info";$("details").prepend(info);
@@ -132,43 +132,33 @@
     if(sim)request("/close",{session:sim.id}).catch(()=>{});
     pause();revision++;sim=null;blockedLinks.clear();drawWires();
     $("sim-data").replaceChildren();$("packet-panel").hidden=true;
-    for(const id of ["sim-period","sim-duration"])$(id).parentElement.hidden=$("sim-source").value===directed;
     $("sim-stats").textContent="尚未运行";
-    report("单通道 Valid/Ready 默认转发到其他单通道链路。涉及 VC 时请双击路由器配置转换。");
+    report(trafficRows(model).length?"已配置 "+trafficRows(model).length+" 条端点流量规则。":noTraffic);
   }
   function refresh(){
-    reset();
-    const s=$("sim-source"),v=s.value;
-    s.replaceChildren(new Option("所有端点输出",""),...model.routers.filter(n=>n.kind==="endpoint").map(n=>new Option(n.id,n.id)));
-    if(trafficRows(model).length){
-      s.prepend(new Option("按端点流量配置",directed));s.value=directed;
-    }else if(routerAt(v)?.kind==="endpoint")s.value=v;
     reset();
     if(model.legacy_link_traffic?.length)report("旧版路由器注入规则已保留在 JSON 中，请改用源端点重新配置。");
   }
   window.addEventListener("topology-change",refresh);
-  fields.forEach(id=>$(id).oninput=reset);
+  $("sim-cycles").oninput=reset;
   $("sim-reset").onclick=reset;
   $("sim-example").onclick=()=>{
     if(!confirm("示例将替换并保存当前拓扑。请先导出需要保留的 JSON。继续？"))return;
     const demo={schema_version:3,routers:[
-      {id:"E0",kind:"endpoint",x:.14,y:.5},
+      {id:"E0",kind:"endpoint",x:.14,y:.5,traffic:[{source_vc:0,destination:"E1",destination_vc:null,pattern:"periodic",pace:4,burst:1,flag:0,packets:100,length:1}]},
       {id:"R0",kind:"router",x:.5,y:.5,vc_mappings:[{from_link:"L0",in_vc:0,to_link:"L1",out_vc:null}]},
       {id:"E1",kind:"endpoint",x:.86,y:.5}
     ],links:[
       {id:"L0",from:"E0",to:"R0",flow_control:"credit",vc_ids:[0],vc_depths:{0:4}},
       {id:"L1",from:"R0",to:"E1",flow_control:"ready_valid",vc_ids:[],vc_depths:{}}
     ]};
-    $("sim-source").value="";
     replace(validate(demo));
   };
   function configure(){
-    const nums=fields.slice(1).map(id=>{
-      if($("sim-source").value===directed&&id!=="sim-cycles")return id==="sim-period"?1:0;
-      if(!$(id).checkValidity()||!$(id).value)throw Error("请检查周期参数，仿真周期和注入间隔至少为 1");
-      return $(id).valueAsNumber;
-    });
-    settings=nums;
+    if(!trafficRows(model).length)throw Error(noTraffic);
+    const cycles=$("sim-cycles");
+    if(!cycles.checkValidity()||!cycles.value)throw Error("仿真周期须为 1–1000000 的整数");
+    settings=[cycles.valueAsNumber,1,0];
   }
   function show(){
     $("route-state").textContent=plan.states.map((s,i)=>s+" = "+sim.stateValue(i)).join("  ·  ");
