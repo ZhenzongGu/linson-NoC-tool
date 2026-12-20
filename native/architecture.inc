@@ -24,6 +24,12 @@
  #arch.inspecting .work{display:block}
  #arch.inspecting .part{cursor:default;opacity:.5}
  #arch .part.inspectable{cursor:pointer;opacity:1}
+ #arch .part.port{cursor:default;opacity:1;padding:0;text-align:center;line-height:24px;overflow:hidden}
+ #arch .port strong{display:block;background:#d6e8fc;white-space:nowrap}
+ #arch .port .pin{display:block;width:100%;height:34px;border:0;border-top:1px solid #bad2eb;background:transparent;color:#173c61;padding:0;border-radius:0;font-size:13px}
+ #arch .port .pin:disabled{opacity:1}
+ #arch .port .pin:not(:disabled):hover{background:#c5e8ed}
+ #arch .port .pin.picked{background:#12675b;color:white;outline:none}
  #arch .inspectable:hover{outline:3px solid #28a893}
  #arch .props select,#arch .props input{width:100%}
  #arch .foot{display:flex;align-items:center;justify-content:space-between;padding:12px;gap:10px}
@@ -41,7 +47,7 @@
  let node,g,pick=-1,from=-1;
  const paper=$("arch-paper"),props=$("arch-props"),mode=$("arch-mode");
  const msg=s=>$("arch-msg").textContent=s;
- const name=i=>"#"+(i+1)+" "+g.parts[i].type;
+ const name=i=>fixed(g.parts[i])?g.parts[i].type+" · "+label(g.parts[i]):"#"+(i+1)+" "+g.parts[i].type;
  function channels(type){
    return model.links.filter(l=>(type==="Input"?l.to:l.from)===node.id).flatMap(l=>(isSingleChannel(l)?[null]:l.vc_ids).map(vc=>({link:l.id,vc})));
  }
@@ -78,24 +84,55 @@
      path.setAttribute("stroke",a===pick||b===pick?"#12675b":"#7795ae");path.setAttribute("stroke-width","2");path.setAttribute("fill","none");path.setAttribute("marker-end","url(#arch-arrow)");svg.append(path);
    }
  }
+ // One physical card per link. Its pins keep the graph's channel indices
+ // so existing wires, saved graphs and simulation queue IDs stay stable.
+ function portLayout(right,span){
+   const cards=[],pins=new Map();
+   for(const type of ["Input","Output"]){
+     const input=type==="Input",groups=new Map();
+     for(const l of model.links)if((input?l.to:l.from)===node.id)groups.set(l.id,[]);
+     for(const p of g.parts)if(p.type===type)groups.get(p.link).push(p);
+     const slots=[...groups.values()].reduce((n,a)=>n+Math.max(1,a.length),0);
+     const step=Math.max(80,span/Math.max(1,slots));
+     let offset=0;
+     for(const [link,list] of groups){
+       const n=Math.max(1,list.length),x=input?12:right,h=28+34*n;
+       const top=Math.round(10+(offset+n/2)*step-h/2);
+       const card={type,link,x,top,h,empty:!list.length};
+       cards.push(card);offset+=n;
+       list.forEach((p,j)=>{
+         p.x=x;p.y=top+14+j*34;
+         pins.set(p,card);
+       });
+     }
+   }
+   return {cards,pins};
+ }
  function draw(){
    paper.innerHTML='<svg width="1480" height="900"><defs><marker id="arch-arrow" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="#12675b"/></marker></defs></svg>';
    const right=Math.max(656,...g.parts.filter(p=>!fixed(p)).map(p=>p.x+132));
    const ni=g.parts.filter(p=>p.type==="Input").length,no=g.parts.filter(p=>p.type==="Output").length;
    const span=standard?80*Math.max(ni,no):Math.max(80*Math.max(ni,no),...g.parts.filter(p=>!fixed(p)).map(p=>p.y+48));
-   let ai=0,ao=0;
-   for(const p of g.parts){
-     if(p.type==="Output"){p.x=right;p.y=Math.round((ao+++.5)*span/no)-8;}
-     if(p.type==="Input")p.y=Math.round((ai+++.5)*span/ni)-8;
-   }
-   const height=g.parts.reduce((h,p)=>Math.max(h,p.y+80),900);
+   const {cards,pins}=portLayout(right,span);
+   const height=g.parts.reduce((h,p)=>Math.max(h,p.y+80),cards.reduce((h,c)=>Math.max(h,c.top+c.h+16),900));
    paper.style.height=height+"px";paper.style.width=Math.max(900,right+128)+"px";
    const svg=paper.querySelector("svg");svg.setAttribute("height",height);svg.setAttribute("width","100%");
    lines();props.replaceChildren();
+   for(const c of cards){
+     const el=c.el=document.createElement("div");
+     el.className="part port";el.dataset.link=c.link;el.dataset.type=c.type;
+     Object.assign(el.style,{left:c.x+"px",top:c.top+"px",height:c.h+"px"});
+     const heading=document.createElement("strong");
+     heading.textContent=c.type+" · "+c.link;el.append(heading);
+     if(c.empty){const hint=document.createElement("small");hint.textContent="未配置 VC";el.append(hint);}
+     paper.append(el);
+   }
    g.parts.forEach((p,i)=>{
      const fifo=standard&&p.type==="FIFO";
      const queue=(standard?fifo:inspecting)&&window.bufferView.active()?window.bufferView.find(fifo?{...p,type:"Input"}:p,node.id,originalIndex.get(p)):-1;
-     const b=button(paper,name(i),async()=>{
+     let d,moved=false;
+     const card=pins.get(p);
+     const b=button(card?card.el:paper,card?(p.vc===null?"单通道":"VC "+p.vc):name(i),async()=>{
        if(inspecting||standard){
          if(queue>=0){pick=i;draw();window.bufferView.inspect(queue);}
          else if(fifo&&!window.bufferView.active())window.bufferView.empty(node.id+" · FIFO · "+label(p),p.depth,depth=>{
@@ -130,10 +167,15 @@
        }
        pick=i;from=-1;draw();
      });
+     if(card){
+       b.className="pin"+(i===pick?" picked":"");
+       b.title=name(i);b.setAttribute("aria-label",name(i));
+       b.disabled=standard||(inspecting&&queue<0);
+       return;
+     }
      b.className="part "+(i===pick?"picked ":"")+(["FIFO","Register"].includes(p.type)?"storage":types.indexOf(p.type)>3?"logic":"");
      const small=document.createElement("small");small.textContent=types.indexOf(p.type)<2?label(p):p.type==="FIFO"?"深度 "+p.depth:({Register:"1 Flit",DEMUX:"目的选路",MUX:"固定优先",Arbiter:"轮询"})[p.type];b.append(small);
      const place=()=>{b.style.left=p.x+"px";b.style.top=p.y+"px";};place();
-     let d,moved=false;
      if(inspecting||standard){
        if(standard){
          b.style.opacity="1";
@@ -144,11 +186,6 @@
        }
        if(queue>=0||fifo){b.classList.add("inspectable");b.title="查看队列内容";}
        else b.disabled=true;
-       return;
-     }
-     if(fixed(p)){
-       b.style.cursor="pointer";b.style.borderStyle="dashed";
-       b.title=label(p)+" · 外部通道，固定不可编辑";
        return;
      }
      b.onpointerdown=e=>{moved=false;d=[e.clientX-p.x,e.clientY-p.y];b.setPointerCapture(e.pointerId);};
@@ -183,7 +220,7 @@
      input.oninput=()=>{mode.value="custom";p.depth=input.valueAsNumber;paper.querySelector(".picked small").textContent="深度 "+input.value;};props.append("深度（Flit）",input);
    }
    if(p.type!=="Output")button(props,from<0?"从这里连线":"取消连线",()=>{from=from<0?pick:-1;draw();});
-   for(const w of g.wires)if(w.includes(pick))button(props,"断开 #"+(w[0]+1)+" → #"+(w[1]+1),()=>{g.wires=g.wires.filter(v=>v!==w);draw();});
+   for(const w of g.wires)if(w.includes(pick))button(props,"断开 "+name(w[0])+" → "+name(w[1]),()=>{g.wires=g.wires.filter(v=>v!==w);draw();});
    if(!fixed(p))button(props,"删除组件",()=>{g.parts.splice(pick,1);g.wires=g.wires.filter(w=>!w.includes(pick)).map(w=>w.map(i=>i>pick?i-1:i));pick=from=-1;draw();}).className="danger";
  }
  function add(type,x,y,port){
@@ -244,7 +281,9 @@
      });
    }
    pick=-1;draw();paper.parentElement.scrollTo(0,0);
-   msg("已连接 "+active+" 个输入和 "+used+" 个输出，共 "+fifos+" 个 FIFO。保存后生效。");
+   const inputLinks=new Set(ins.filter((p,i)=>routes[i].size).map(p=>p.link));
+   const outputLinks=new Set(outs.filter((p,j)=>degree[j]).map(p=>p.link));
+   msg("已连接 "+inputLinks.size+" 个物理输入和 "+outputLinks.size+" 个物理输出，共 "+pairs+" 条通道路径、"+fifos+" 个 FIFO。保存后生效。");
  };
  const edit=button($("arch-cancel").parentElement,"编辑结构",()=>{dialog.close();openGraph(node,false);});
  const enable=button($("arch-cancel").parentElement,"启用此结构",()=>{
