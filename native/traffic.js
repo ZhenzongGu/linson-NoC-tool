@@ -59,7 +59,6 @@ function trafficRows(topology){
     draw();$("traffic").showModal();
   }
   $("traffic-open").onclick=()=>openTraffic(routerAt(selected)?.kind==="endpoint"?selected:null);
-  $("endpoint-flow").onclick=()=>openTraffic(selected);
   $("traffic-add").onclick=()=>{
     const l=port("src"),dst=port("dst");
     if(!l||!dst||!$("src-vc").value||!$("dst-vc").value)return msg("请先配置并选择源和目的通道。");

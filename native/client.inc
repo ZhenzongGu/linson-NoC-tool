@@ -80,7 +80,7 @@ async function request(path,body){
 }
 (()=>{
   const button=document.createElement("button"),mode=$("rx-mode"),value=$("rx-value");
-  $("endpoint-flow").after(button);
+  $("program-open").after(button);
   let node,draft;
   function update(){
     const n=routerAt(selected);

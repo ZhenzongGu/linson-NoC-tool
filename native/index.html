@@ -82,7 +82,7 @@ body.focus main>.toolbar{margin-bottom:5px;padding:5px}
 <main>
 <div class="toolbar"><label>列 <input id="cols" type="number" min="1" max="6" value="2"></label><label>行 <input id="rows" type="number" min="1" max="6" value="2"></label><button id="mesh">生成 Mesh</button><button id="add">添加路由器</button><button id="add-endpoint">添加端点</button><button id="connect" aria-pressed="false">连接节点</button></div>
 <div class="layout"><section class="card"><div class="bar"><h2>拓扑</h2><div class="meta topology-meta"><span id="counts"></span><span class="wire-key in">入线</span><span class="wire-key out">出线</span></div></div><div id="stage" aria-label="路由器拓扑画布"><canvas id="wires" aria-hidden="true"></canvas><div id="nodes"></div><div id="wire-info" class="wire-info" hidden></div></div></section>
-<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="program-open" hidden>路由程序</button><button id="endpoint-flow" hidden>配置输入流量</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看相连链路。</p></aside></div>
+<aside class="card"><div class="bar"><h2 id="router-title">路由器</h2><button id="remove" class="danger">删除</button></div><div class="side" id="details"><button id="program-open" hidden>路由程序</button><section><h2>物理链路</h2><div id="links" class="links"></div></section></div><p id="empty" class="side hint" hidden>选择一个路由器查看相连链路。</p></aside></div>
 <p id="status" role="status">双击连线配置流控。实线表示 Credit，虚线表示 Valid/Ready。</p>
 <section class="card" id="sim-panel">
 <div class="actions"><h2>周期仿真 · C++</h2><span class="hint">每条链路每周期最多传输 1 个 Flit</span><button id="sim-example">载入示例</button></div>
@@ -768,7 +768,6 @@ function renderDetails(){
   const router=routerAt(selected);
   $("details").hidden=!router;$("empty").hidden=!!router;$("remove").disabled=!router;
   $("router-title").textContent=router?nodeKind(router)+" "+router.id:"节点";
-  $("endpoint-flow").hidden=router?.kind!=="endpoint";
   $("program-open").hidden=router?.kind!=="router";
   $("program-open").textContent="路由策略 · "+(router?.program?"自定义程序":router?.strictMappings?"静态路由表":router?.vc_mappings?.length?"静态表 + 自动":"自动");
   if(!router) return;
