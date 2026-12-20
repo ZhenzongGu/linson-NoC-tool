@@ -17,17 +17,40 @@
   panel.innerHTML='<h2>候选转发表</h2><div class="mapping-records" style="max-height:38vh;overflow:auto"><table><thead><tr><th>输入链路</th><th>输入 VC</th><th>输出链路</th><th>输出 VC</th><th>来源</th></tr></thead><tbody></tbody></table></div><p class="hint">每行是一条允许的转发路径。实际下一跳取决于目的端点和 VC。</p>';
   $("route-table").before(panel);
   const body=panel.querySelector("tbody");
+  const hint=panel.querySelector(".hint");
+  const status=document.createElement("th");status.textContent="内部通路";
+  panel.querySelector("thead tr").append(status);
+  const edit=document.createElement("button");
+  edit.textContent="保存策略并编辑内部结构";edit.hidden=true;
+  panel.append(edit);
+  edit.onclick=async()=>{
+    await $("program-save").onclick();
+    if(!$("program").open)window.openStorage(node);
+  };
   function message(s){
-    body.replaceChildren();const cell=body.insertRow().insertCell();cell.colSpan=5;cell.textContent=s;
+    body.replaceChildren();const cell=body.insertRow().insertCell();cell.colSpan=6;cell.textContent=s;
   }
   async function preview(){
     const rev=++revision;
+    edit.hidden=true;hint.textContent="";
     if(mode.value==="custom")return;
     message("正在计算…");
     try{
       const routers=model.routers.map(r=>r===node?{...r,program:"",strictMappings:mode.value==="strict"}:r);
-      const paths=await request("/check",{model:{...model,routers},preview:node.id,effective:true});
+      const query={model:{...model,routers},preview:node.id};
+      const paths=await request("/check",query);
       if(rev!==revision)return;
+      const custom=node.architecture?.enabled;
+      let effective,conflict="";
+      if(custom){
+        try{
+          const connected=await request("/check",{...query,effective:true});
+          effective=new Set(connected.map(p=>JSON.stringify(p)));
+        }catch(e){conflict=e.message;}
+      }
+      if(rev!==revision)return;
+      edit.hidden=!custom;
+      hint.textContent=custom?(conflict?conflict+"。":"")+"静态表不会覆盖自定义布线。请补接缺失的路径，或在内部结构中重新使用模板。":"默认结构按候选表生成。单通道与编号 VC 之间需要显式映射。";
       body.replaceChildren();
       const showVC=v=>v===-1?"单通道":String(v);
       const groups=new Map();
@@ -41,8 +64,10 @@
         for(const [id,y] of outs){
           const manual=node.vc_mappings?.some(r=>r.from_link===link.id&&r.in_vc===vc&&r.to_link===id&&r.out_vc===(y===-1?null:y));
           const row=body.insertRow();
-          for(const text of [link.id+" · 来自 "+link.from,showVC(vc??-1),id?id+" · 至 "+byId(id).to:"—",id?showVC(y):"—",!id?"无路径":manual?"手动":"自动"])
+          const state=!id?"—":!custom?"默认":!effective?"待校验":effective.has(JSON.stringify([link.id,vc??-1,id,y]))?"已接通":"未接线";
+          for(const text of [link.id+" · 来自 "+link.from,showVC(vc??-1),id?id+" · 至 "+byId(id).to:"—",id?showVC(y):"—",!id?"无规则":manual?"手动":"自动",state])
             row.insertCell().textContent=text;
+          if(state==="未接线"||state==="待校验")row.lastElementChild.style.color="#a43c16";
         }
       }
       if(!body.rows.length)message("暂无输入通道，请先配置输入链路及 VC。");

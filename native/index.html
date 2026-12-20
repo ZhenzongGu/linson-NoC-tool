@@ -833,8 +833,7 @@ function drawMappings(){
     const input=byId(rule.from_link), output=byId(rule.to_link);
     for(const [link,router,vc,type] of [[input,input.from,rule.in_vc,"input"],[output,output.to,rule.out_vc,"output"]]){
       const endpoint=row.insertCell();
-      const parallel=model.links.filter(item=>item.from===link.from&&item.to===link.to).length>1;
-      endpoint.textContent=router+(parallel||dependency?" · "+link.id:"");
+      endpoint.textContent=router+" · "+link.id;
       const tag=document.createElement("span");tag.className="vc-tag "+type;tag.textContent=vc===null?"单通道":String(vc);
       row.insertCell().append(tag);
       if(dependency&&type==="input")row.insertCell().textContent=rule.direction==="input_waits_output"?"输入等待输出":"输出等待输入";
@@ -854,7 +853,7 @@ function openMappings(router,dependency=false){
   $("direction-field").hidden=$("direction-heading").hidden=!dependency;
   $("mapping-add").textContent="添加"+ruleName;
   displayDirection(router.dependencies?.[0]?.direction??"none");
-  if(!dependency)$("rule-help").textContent=mappingHelp+(router.kind==="endpoint"?"":" 单通道 Valid/Ready 输入默认转发到不回到上一节点的单通道输出。手动配置后，该输入仅使用指定转换。");
+  if(!dependency)$("rule-help").textContent=mappingHelp+" 自动模式下，手动规则优先。严格静态模式仅使用表中规则。"+(router.architecture?.enabled?" 修改规则不会改动自定义结构，请检查内部接线。":"");
   mappingRouter=router;
   inputs=model.links.filter(link=>link.to===router.id);
   outputs=model.links.filter(link=>link.from===router.id);
