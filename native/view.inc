@@ -11,7 +11,7 @@
     $("fifo-summary").textContent="周期 "+t+"　占用 "+snapshot.stats[watch+1][0]+" / "+q.cap+" Flit";
     const link=q.internal?null:byId(q.link);
     if(link?.flow_control==="credit")$("fifo-summary").textContent+=" · 下游总深度 "+creditDepth(link)+" Flit";
-    $("fifo-hint").textContent=plan.flows.length?"按队头到队尾排列。F 为流编号，P 为流内包编号，均从 1 开始。":"全局注入为单 Flit，不指定目的端点或 Flag。";
+    $("fifo-hint").textContent=plan.flows.length?"按队头到队尾排列。F 为流编号，P 为流内包编号，均从 1 开始。":"全局注入为单 Flit，不指定目的端点或自定义变量。";
     if(!raw.length){
       const cell=items.insertRow().insertCell();cell.colSpan=6;
       cell.textContent=snapshot.traceable?"队列为空":"总缓冲深度超过 1048576，无法追踪内容";return;
@@ -23,7 +23,7 @@
       const location=j===0?(raw.length===2?"队头 / 队尾":"队头"):j===raw.length-2?"队尾":j/2+1;
       const packet=(f?"F"+(id+1)+" · ":"")+"P"+(Math.floor(seq/len)+1);
       const src=f?f.origin:queueName(plan.queues[id]);
-      for(const value of [location,packet,src,f?.destination??"—",snapshot.bufferFlags?.[watch]?.[j/2]??f?.flag??"—",(seq%len+1)+" / "+len])row.insertCell().textContent=value;
+      for(const value of [location,packet,src,f?.destination??"—",fieldSummary(snapshot.bufferFields?.[watch]?.[j/2]),(seq%len+1)+" / "+len])row.insertCell().textContent=value;
       rows.append(row);
     }
     items.append(rows);items.closest(".mapping-records").scrollTop=0;
@@ -145,7 +145,7 @@
   $("sim-example").onclick=()=>{
     if(!confirm("示例将替换并保存当前拓扑。请先导出需要保留的 JSON。继续？"))return;
     const demo={schema_version:3,routers:[
-      {id:"E0",kind:"endpoint",x:.14,y:.5,traffic:[{source_vc:0,destination:"E1",destination_vc:null,pattern:"periodic",pace:4,burst:1,flag:0,packets:100,length:1}]},
+      {id:"E0",kind:"endpoint",x:.14,y:.5,traffic:[{source_vc:0,destination:"E1",destination_vc:null,pattern:"periodic",pace:4,burst:1,fields:{},packets:100,length:1}]},
       {id:"R0",kind:"router",x:.5,y:.5,vc_mappings:[{from_link:"L0",in_vc:0,to_link:"L1",out_vc:null}]},
       {id:"E1",kind:"endpoint",x:.86,y:.5}
     ],links:[

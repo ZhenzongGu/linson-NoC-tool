@@ -27,6 +27,12 @@ struct Run {
     void op(int n,int kind,int a,int b=0,int c=0,int d=0){
         require(k.instruction(n,kind,a,b,c,d)==0,"路由指令或路径表超限");
     }
+    map<string,int> fieldIds;
+    int fieldId(string name){
+        static const regex valid("[A-Za-z_][A-Za-z0-9_]{0,31}");
+        require(regex_match(name,valid)&&name!="id"&&name!="src"&&name!="dst"&&name!="length","自定义变量名无效或与内置字段冲突："+name);
+        return fieldIds.emplace(name,fieldIds.size()).first->second;
+    }
     void compile(string id,string code){
         require(nodes.count(id)&&!endpoints.count(id)&&code.size()<=32768,"路由器或程序长度无效");
         int n=nodes.at(id)+1,line=0;
@@ -65,7 +71,7 @@ struct Run {
             };
             auto arg=[&](int left)->pair<int,int>{
                 string s=take();
-                static const vector<string> fields={"","pkt.flag","pkt.src","pkt.dst","pkt.id","pkt.length","input.link","input.vc","cycle"};
+                static const vector<string> fields={"","","pkt.src","pkt.dst","pkt.id","pkt.length","input.link","input.vc","cycle"};
                 auto it=find(fields.begin(),fields.end(),s);
                 if(it!=fields.end())return {int(it-fields.begin()),0};
                 static const map<string,pair<int,int>> coords={
@@ -73,6 +79,7 @@ struct Run {
                     {"pkt.src.x",{13,0}},{"pkt.src.y",{13,1}},
                     {"pkt.dst.x",{14,0}},{"pkt.dst.y",{14,1}}};
                 if(coords.count(s))return coords.at(s);
+                if(s.rfind("pkt.",0)==0)return {15,fieldId(s.substr(4))};
                 if(s=="single"||s=="null")return {0,-1};
                 if(vars.count(s))return {9,vars.at(s)};
                 if(s=="credit"||s=="ready")return {s=="credit"?10:11,port()};
@@ -209,33 +216,45 @@ struct Run {
             }
         }
     }
-    vector<Kernel::FlagRule> compileFlag(const string &code){
-        require(code.size()<=16384,"Flag 程序过长");
-        static const regex syntax(R"(^(?:if\((pkt\.id|cycle|pkt\.length)(?:([%&])([0-9]{1,9}))?(?:(==|!=|<=|>=|<|>)([0-9]{1,9}))?\))?return([0-9]{1,3});?$)");
+    vector<Kernel::FieldRule> compileField(const string &code,int limit=INT_MAX){
+        require(code.size()<=16384,"变量程序过长");
+        static const regex syntax(R"(^(?:if\((pkt\.id|cycle|pkt\.length)(?:([%&])([0-9]{1,9}))?(?:(==|!=|<=|>=|<|>)([0-9]{1,9}))?\))?return([0-9]{1,10});?$)");
         static const map<string,int> comparisons={{"==",0},{"!=",1},{"<",2},{"<=",3},{">",4},{">=",5}};
-        vector<Kernel::FlagRule> rules;
+        vector<Kernel::FieldRule> rules;
         istringstream lines(code);string s;int line=0;
         while(getline(lines,s)){
             line++;s=s.substr(0,s.find("//"));
             s.erase(remove_if(s.begin(),s.end(),[](unsigned char c){return isspace(c);}),s.end());
             if(s.empty())continue;
-            string where="Flag 第 "+to_string(line)+" 行：";
+            string where="第 "+to_string(line)+" 行：";
             require(rules.size()<64,where+"最多 64 条规则");
             require(rules.empty()||rules.back().field,where+"默认 return 必须放在最后");
             smatch m;
             require(regex_match(s,m,syntax),where+"请使用 if (pkt.id % 2 == 1) return 1; 或 return 0;");
             int field=!m[1].matched?0:m[1]=="pkt.id"?1:m[1]=="cycle"?2:3;
-            int n=m[3].matched?stoi(m[3]):0,result=stoi(m[6]);
+            int n=m[3].matched?stoi(m[3]):0;long result=stol(m[6]);
             require(!m[2].matched||n>0,where+"除数或掩码必须大于 0");
             require(!field||m[4].matched||m[2]=="&",where+"缺少比较条件");
-            require(result<=255,where+"返回值须为 0–255");
-            rules.push_back({field,m[2]=="%"?n:0,m[2]=="&"?n:0,m[4].matched?comparisons.at(m[4]):1,m[5].matched?stoi(m[5]):0,result});
+            require(result<=limit,where+"返回值须为 0–"+to_string(limit));
+            rules.push_back({field,m[2]=="%"?n:0,m[2]=="&"?n:0,m[4].matched?comparisons.at(m[4]):1,m[5].matched?stoi(m[5]):0,int(result)});
         }
-        require(!rules.empty()&&!rules.back().field,"Flag 程序末尾需要默认返回值，例如 return 0;");
+        require(!rules.empty()&&!rules.back().field,"变量程序末尾需要默认返回值，例如 return 0;");
         return rules;
     }
+    void loadFields(int f,const J &fields){
+        require(fields.is_object()&&fields.size()<=8,"每条流最多 8 个自定义变量");
+        for(auto it=fields.begin();it!=fields.end();++it){
+            int key=fieldId(it.key());
+            auto &rules=k.fieldRules[f][key];
+            if(it.value().is_string()){
+                try{rules=compileField(it.value().get<string>());}
+                catch(const exception &e){throw runtime_error(it.key()+" · "+e.what());}
+            }else rules={{0,0,0,0,0,num(it.value(),0,INT_MAX)}};
+        }
+    }
     void init(J& req,bool check){
-        if(check&&req.contains("checkFlag")){compileFlag(req.at("checkFlag"));return;}
+        if(check&&req.contains("checkFields")){loadFields(0,req.at("checkFields"));return;}
+        if(check&&req.contains("checkFlag")){compileField(req.at("checkFlag"),255);return;}
         auto &m=req.at("model"),&ns=m.at("routers"),&ls=m.at("links");
         require(ns.is_array()&&ls.is_array()&&ns.size()<=64&&ls.size()<=512);
         string source=req.value("source","");
@@ -368,7 +387,7 @@ struct Run {
         if(source=="@traffic"){
             for(auto& n:ns)if(n.contains("traffic"))for(auto &t:n.at("traffic"))addFlow(n.at("id"),t);
             require(k.nf>0,"请先添加端点流量");
-            if(!k.flagRules.empty())k.slotFlag.resize(k.storage);
+            if(!k.fieldRules.empty())k.injectedAt.resize(k.storage);
         }else{
             require(programs.empty(),"自定义程序需要按端点流量配置");
             if(!inject)plan["warnings"].push_back("没有可注入通道");
@@ -382,9 +401,12 @@ struct Run {
         int len=num(t.at("length"),1,4096),packets=num(t.at("packets"),1);
         int f=k.flow(mode=="random"?1:mode=="burst"?2:0,num(t.at("pace"),1),num(t.at("burst"),1),packets,len);
         require(f>=0,"流量或缓冲超限");
-        int flag=num(t.value("flag",0),0,255);
-        k.flag[f]=flag;
-        if(t.contains("flag_program"))k.flagRules[f]=compileFlag(t.at("flag_program"));
+        J fields=t.value("fields",J::object());
+        if(!t.contains("fields")){
+            if(t.contains("flag_program"))fields["flag"]=t.at("flag_program");
+            else if(t.contains("flag"))fields["flag"]=t.at("flag");
+        }
+        loadFields(f,fields);
         vector<int> prev(k.count,-1),todo,targets;
         for(int i=0;i<k.count;i++){
             auto &ch=channels[i];
@@ -416,7 +438,7 @@ struct Run {
             require(k.hop(*it)==0,"路径过长");last=*it;
         }
         if(!programs.empty()){
-            op(0,-2,f,flag,nodes.at(a),nodes.at(b));
+            op(0,-2,f,0,nodes.at(a),nodes.at(b));
             vector<bool> seen(k.count);
             for(int i:targets){seen[i]=true;op(0,-3,f,i,-2);}
             for(size_t j=0;j<targets.size();j++)for(int i:back[targets[j]])if(!seen[i]&&!k.q[i].sink){
@@ -425,11 +447,7 @@ struct Run {
             }
         }
         auto label=[](string s,int v){return s+" / "+(v<0?"单通道":to_string(v));};
-        plan["flows"].push_back({{"source",label(a,x)+" · Flag "+(t.contains("flag_program")?"程序":to_string(flag))},{"destination",label(b,y)},{"args",{0,0,0,packets}},{"origin",label(a,x)},{"flag",flag},{"length",len}});
-        if(t.contains("flag_program")){
-            plan["flows"].back()["flag_program"]=t.at("flag_program");
-            plan["flows"].back()["flag"]=nullptr;
-        }
+        plan["flows"].push_back({{"source",label(a,x)},{"destination",label(b,y)},{"args",{0,0,0,packets}},{"origin",label(a,x)},{"fields",fields},{"length",len}});
     }
     struct Frame {
         int tick,sent,done,idle;
@@ -499,19 +517,26 @@ struct Run {
         // Only transmit the selected FIFO while running. Preserve all final queues
         // in the client before the server releases the completed session.
         res["buffers"]=J::object();
-        res["bufferFlags"]=J::object();
+        res["bufferFields"]=J::object();
         res["traceable"]=k.storage<=Kernel::MaxSlots;
         if(k.storage<=Kernel::MaxSlots)for(int i=0;i<k.count;i++){
             if(i!=watch&&!capture)continue;
             auto &q=k.q[i];
             if(!q.used)continue;
             auto &items=res["buffers"][to_string(i)]=J::array();
-            auto &flags=res["bufferFlags"][to_string(i)]=J::array();
+            auto &values=res["bufferFields"][to_string(i)]=J::array();
             for(int j=0;j<q.used;j++){
                 int s=k.base[i]+(k.head[i]+j)%q.capacity;
                 items.push_back(k.nf?k.owner[k.slots[s]]:k.slots[s]);
                 items.push_back(k.serial[s]);
-                if(k.nf)flags.push_back(k.slotFlag.empty()?k.flag[k.owner[k.slots[s]]]:int(k.slotFlag[s]));
+                if(k.nf&&!k.injectedAt.empty()){
+                    int f=k.owner[k.slots[s]];
+                    const auto &defs=plan["flows"][f]["fields"];
+                    J fields=J::object();
+                    for(auto it=defs.begin();it!=defs.end();++it)
+                        fields[it.key()]=k.packetValue(f,fieldIds.at(it.key()),k.serial[s],k.injectedAt[s]);
+                    values.push_back(move(fields));
+                }
             }
         }
         for(int i=-1;i<k.count;i++){

@@ -7,10 +7,9 @@
     if(!b)return 'return Route('+a+');';
     if(credit)return 'if (credit('+a+') >= credit('+b+')) return Route('+a+');\nreturn Route('+b+');';
     return ['state turn = 0;',
-      'if (pkt.flag == 1 && state.turn == 0) return Route('+a+');',
-      'if (pkt.flag == 1) return Route('+b+');',
-      'return Route('+a+');',
-      'on_grant if (pkt.flag == 1) state.turn ^= 1;'].join("\n");
+      'if (state.turn == 0) return Route('+a+');',
+      'return Route('+b+');',
+      'on_grant state.turn ^= 1;'].join("\n");
   }
   let revision=0;
   const panel=document.createElement("section");
@@ -90,11 +89,13 @@
     ports=outs.map(label);
     const other=outs.findIndex(q=>q.link!==outs[0].link);
     if(other>1)[ports[1],ports[other]]=[ports[other],ports[1]];
+    const names=new Set(trafficRows(model).flatMap(({t})=>Object.keys(flowFields(t))));
+    $("field-names").textContent=names.size?"当前可用："+[...names].map(n=>"pkt."+n).join("、"):"当前没有自定义变量。";
     const pair=ports.length>1;
     $("route-example-title").textContent=pair?"示例 · 按输入端口交替分配标志为 1 的包":"示例 · 固定输出";
     $("route-example").textContent=ports.length?sample(false):'return Route("L2", 1);';
     $("route-example-note").textContent=pair
-      ?"每个输入端口从 0 开始。flag 为 1 的包依次选 "+ports[0]+"、"+ports[1]+"，包头成功转发后用 ^= 1 翻转状态。其他包固定选第一个通道，不改变轮次。请确认两个方向都能到达目标端点。"
+      ?"每个输入端口从 0 开始。数据包依次选 "+ports[0]+"、"+ports[1]+"，包头成功转发后用 ^= 1 翻转状态。请确认两个方向都能到达目标端点。"
       :ports.length?"所有包都从上面的唯一输出通道发出。":"这里使用假设的输出。请先添加输出链路并配置通道，再替换示例参数。";
     $("program-title").textContent=node.id+" 的路由策略";
     $("program-ports").textContent="输入："+queues.filter(q=>q.link.to===node.id).map(label).join(" | ")+"　输出："+outs.map(q=>label(q)+" → "+q.link.to).join(" | ");

@@ -48,17 +48,20 @@ bool accepts(int i){
 static constexpr int MaxFlows=4096, MaxHops=262144, MaxSlots=1048576;
 struct Flow {int start, end, mode, interval, burst, target, sent, done, length, next; unsigned seed;};
 Flow flows[MaxFlows];
-struct FlagRule { int field,mod,mask,cmp,value,result; };
-std::map<int,std::vector<FlagRule>> flagRules;
-std::vector<unsigned char> slotFlag;
-int incomingFlag[Channels]{},packetFlag[MaxFlows]{};
-int generateFlag(int f){
-    auto it=flagRules.find(f);
-    if(it==flagRules.end())return flag[f];
-    auto &flow=flows[f];
+struct FieldRule { int field,mod,mask,cmp,value,result; };
+// The only time-dependent argument is the packet head's injection cycle.
+// Carry it with every flit so field values remain stable through stalls.
+std::map<int,std::map<int,std::vector<FieldRule>>> fieldRules;
+std::vector<int> injectedAt;
+int incomingAt[Channels]{},packetAt[MaxFlows]{};
+int packetValue(int f,int key,int seq,int at){
+    auto flow=fieldRules.find(f);
+    if(flow==fieldRules.end())return 0;
+    auto it=flow->second.find(key);
+    if(it==flow->second.end())return 0;
     for(auto &r:it->second){
         if(!r.field)return r.result;
-        int x=r.field==1?flow.sent/flow.length+1:r.field==2?tick:flow.length;
+        int x=r.field==1?seq/flows[f].length+1:r.field==2?at:flows[f].length;
         if(r.mod)x%=r.mod;
         if(r.mask)x&=r.mask;
         int v=r.value;
@@ -128,7 +131,8 @@ bool possible(int i,int output){
 }
 int readArg(int type,int arg,int i,int f,int id){
     switch(type){
-      case 1:return slotFlag.empty()?flag[f]:slotFlag[base[i]+head[i]];case 2:return src[f];case 3:return dst[f];
+      case 15:{int slot=base[i]+head[i];return injectedAt.empty()?0:packetValue(f,arg,serial[slot],injectedAt[slot]);}
+      case 1:return flag[f];case 2:return src[f];case 3:return dst[f];
       case 4:return id;case 5:return flows[f].length;case 6:return q[i].link;
       case 7:return vcOf[i];case 8:return tick;case 9:return valueOf(arg,i);
       case 10:return q[arg].capacity-q[arg].used;case 11:return available(arg);
@@ -287,7 +291,7 @@ void step(int period,int limit) {
                 if(reserved[out]!=(first?0:i+1)){d.reason="reserved";continue;}
                 if(!transfer(i,out))continue;
                 consume(a);pending[out]=pos;inSerial[out]=s;
-                if(!slotFlag.empty())incomingFlag[out]=slotFlag[base[i]+head[i]];
+                if(!injectedAt.empty())incomingAt[out]=injectedAt[base[i]+head[i]];
                 if(out>=physical)targetIn[out]=target;
                 if(first){targetLock[i]=target;if(nodeOf[i])decide(i,k,id,true);}
                 locked[i]=last?0:out+1;reserved[out]=last?0:i+1;
@@ -296,7 +300,7 @@ void step(int period,int limit) {
             else if(transfer(i,route[pos+1])){
                 int out=route[pos+1];
                 consume(a);pending[out]=pos+1;inSerial[out]=serial[base[i]+head[i]];
-                if(!slotFlag.empty())incomingFlag[out]=slotFlag[base[i]+head[i]];
+                if(!injectedAt.empty())incomingAt[out]=injectedAt[base[i]+head[i]];
             }
         }
         for(auto &m:merges)if(m.rotate&&q[m.out].pushed)
@@ -311,9 +315,9 @@ void step(int period,int limit) {
             bool due=!starting || (f.mode==1 ? int((f.seed>>8)%100)<f.interval : tick>=f.next);
             int i=route[f.start];
             if(due && (!programmed || reserved[i]==(starting?0:-k-1)) && grant(i)){
-                if(!slotFlag.empty()){
-                    if(starting)packetFlag[k]=generateFlag(k);
-                    incomingFlag[i]=packetFlag[k];
+                if(!injectedAt.empty()){
+                    if(starting)packetAt[k]=tick;
+                    incomingAt[i]=packetAt[k];
                 }
                 inSerial[i]=f.sent;
                 if(programmed)reserved[i]=(f.sent+1)%f.length?-k-1:0;
@@ -361,7 +365,7 @@ void step(int period,int limit) {
         if(storage<=MaxSlots && a.pushed){
             int slot=base[i]+(head[i]+a.used)%a.capacity;
             slots[slot]=pending[i];serial[slot]=inSerial[i];
-            if(!slotFlag.empty())slotFlag[slot]=incomingFlag[i];
+            if(!injectedAt.empty())injectedAt[slot]=incomingAt[i];
             if(programmed&&i>=physical)targetSlot[slot]=targetIn[i];
         }
         if(storage<=MaxSlots && a.taken)head[i]=(head[i]+1)%a.capacity;

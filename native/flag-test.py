@@ -18,8 +18,15 @@ x=run()
 assert x["flows"]==[[6,6]] and [s[2] for s in x["stats"][2:]]==[9,9]
 m["routers"][2]["receive"]=dict(mode="block")
 flow["flag_program"]="if (cycle % 2 == 0) return 1;\nreturn 0;"
-assert run()["bufferFlags"]=={"1":[1]*9,"2":[0]*9}
+assert run()["bufferFields"]=={"1":[{"flag":1}]*9,"2":[{"flag":0}]*9}
 r.pop("program")
 r["vc_mappings"]=[dict(from_link="L0",in_vc=0,to_link="L1",out_vc=0)]
-assert run()["bufferFlags"]=={"1":([1]*3+[0]*3)*3}
+assert run()["bufferFields"]=={"1":([{"flag":1}]*3+[{"flag":0}]*3)*3}
 print("Flag routing, snapshots and packet stability passed")
+flow["fields"]={"priority":300,"kind":flow.pop("flag_program")}
+r["program"]='if (pkt.priority == 300 && pkt.kind == 1 && pkt.absent == 0) return Route("L1", 0);\nreturn Route("L2", 0);'
+assert run()["bufferFields"]=={"1":[{"kind":1,"priority":300}]*9,"2":[{"kind":0,"priority":300}]*9}
+for bad in [{"id":3},{"src":1},{"abc":-1},{"kind":"return 2147483648;"}]:
+    try:call(dict(checkFields=bad),"/check");raise AssertionError(bad)
+    except urllib.error.HTTPError as e:assert e.code==400
+print("Custom fields passed")
