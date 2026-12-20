@@ -23,7 +23,7 @@
       const location=j===0?(raw.length===2?"队头 / 队尾":"队头"):j===raw.length-2?"队尾":j/2+1;
       const packet=(f?"F"+(id+1)+" · ":"")+"P"+(Math.floor(seq/len)+1);
       const src=f?f.origin:queueName(plan.queues[id]);
-      for(const value of [location,packet,src,f?.destination??"—",f?.flag??"—",(seq%len+1)+" / "+len])row.insertCell().textContent=value;
+      for(const value of [location,packet,src,f?.destination??"—",snapshot.bufferFlags?.[watch]?.[j/2]??f?.flag??"—",(seq%len+1)+" / "+len])row.insertCell().textContent=value;
       rows.append(row);
     }
     items.append(rows);items.closest(".mapping-records").scrollTop=0;

@@ -209,7 +209,33 @@ struct Run {
             }
         }
     }
+    vector<Kernel::FlagRule> compileFlag(const string &code){
+        require(code.size()<=16384,"Flag 程序过长");
+        static const regex syntax(R"(^(?:if\((pkt\.id|cycle|pkt\.length)(?:([%&])([0-9]{1,9}))?(?:(==|!=|<=|>=|<|>)([0-9]{1,9}))?\))?return([0-9]{1,3});?$)");
+        static const map<string,int> comparisons={{"==",0},{"!=",1},{"<",2},{"<=",3},{">",4},{">=",5}};
+        vector<Kernel::FlagRule> rules;
+        istringstream lines(code);string s;int line=0;
+        while(getline(lines,s)){
+            line++;s=s.substr(0,s.find("//"));
+            s.erase(remove_if(s.begin(),s.end(),[](unsigned char c){return isspace(c);}),s.end());
+            if(s.empty())continue;
+            string where="Flag 第 "+to_string(line)+" 行：";
+            require(rules.size()<64,where+"最多 64 条规则");
+            require(rules.empty()||rules.back().field,where+"默认 return 必须放在最后");
+            smatch m;
+            require(regex_match(s,m,syntax),where+"请使用 if (pkt.id % 2 == 1) return 1; 或 return 0;");
+            int field=!m[1].matched?0:m[1]=="pkt.id"?1:m[1]=="cycle"?2:3;
+            int n=m[3].matched?stoi(m[3]):0,result=stoi(m[6]);
+            require(!m[2].matched||n>0,where+"除数或掩码必须大于 0");
+            require(!field||m[4].matched||m[2]=="&",where+"缺少比较条件");
+            require(result<=255,where+"返回值须为 0–255");
+            rules.push_back({field,m[2]=="%"?n:0,m[2]=="&"?n:0,m[4].matched?comparisons.at(m[4]):1,m[5].matched?stoi(m[5]):0,result});
+        }
+        require(!rules.empty()&&!rules.back().field,"Flag 程序末尾需要默认返回值，例如 return 0;");
+        return rules;
+    }
     void init(J& req,bool check){
+        if(check&&req.contains("checkFlag")){compileFlag(req.at("checkFlag"));return;}
         auto &m=req.at("model"),&ns=m.at("routers"),&ls=m.at("links");
         require(ns.is_array()&&ls.is_array()&&ns.size()<=64&&ls.size()<=512);
         string source=req.value("source","");
@@ -342,6 +368,7 @@ struct Run {
         if(source=="@traffic"){
             for(auto& n:ns)if(n.contains("traffic"))for(auto &t:n.at("traffic"))addFlow(n.at("id"),t);
             require(k.nf>0,"请先添加端点流量");
+            if(!k.flagRules.empty())k.slotFlag.resize(k.storage);
         }else{
             require(programs.empty(),"自定义程序需要按端点流量配置");
             if(!inject)plan["warnings"].push_back("没有可注入通道");
@@ -356,6 +383,8 @@ struct Run {
         int f=k.flow(mode=="random"?1:mode=="burst"?2:0,num(t.at("pace"),1),num(t.at("burst"),1),packets,len);
         require(f>=0,"流量或缓冲超限");
         int flag=num(t.value("flag",0),0,255);
+        k.flag[f]=flag;
+        if(t.contains("flag_program"))k.flagRules[f]=compileFlag(t.at("flag_program"));
         vector<int> prev(k.count,-1),todo,targets;
         for(int i=0;i<k.count;i++){
             auto &ch=channels[i];
@@ -396,7 +425,11 @@ struct Run {
             }
         }
         auto label=[](string s,int v){return s+" / "+(v<0?"单通道":to_string(v));};
-        plan["flows"].push_back({{"source",label(a,x)+" · Flag "+to_string(flag)},{"destination",label(b,y)},{"args",{0,0,0,packets}},{"origin",label(a,x)},{"flag",flag},{"length",len}});
+        plan["flows"].push_back({{"source",label(a,x)+" · Flag "+(t.contains("flag_program")?"程序":to_string(flag))},{"destination",label(b,y)},{"args",{0,0,0,packets}},{"origin",label(a,x)},{"flag",flag},{"length",len}});
+        if(t.contains("flag_program")){
+            plan["flows"].back()["flag_program"]=t.at("flag_program");
+            plan["flows"].back()["flag"]=nullptr;
+        }
     }
     struct Frame {
         int tick,sent,done,idle;
@@ -466,16 +499,19 @@ struct Run {
         // Only transmit the selected FIFO while running. Preserve all final queues
         // in the client before the server releases the completed session.
         res["buffers"]=J::object();
+        res["bufferFlags"]=J::object();
         res["traceable"]=k.storage<=Kernel::MaxSlots;
         if(k.storage<=Kernel::MaxSlots)for(int i=0;i<k.count;i++){
             if(i!=watch&&!capture)continue;
             auto &q=k.q[i];
             if(!q.used)continue;
             auto &items=res["buffers"][to_string(i)]=J::array();
+            auto &flags=res["bufferFlags"][to_string(i)]=J::array();
             for(int j=0;j<q.used;j++){
                 int s=k.base[i]+(k.head[i]+j)%q.capacity;
                 items.push_back(k.nf?k.owner[k.slots[s]]:k.slots[s]);
                 items.push_back(k.serial[s]);
+                if(k.nf)flags.push_back(k.slotFlag.empty()?k.flag[k.owner[k.slots[s]]]:int(k.slotFlag[s]));
             }
         }
         for(int i=-1;i<k.count;i++){

@@ -48,6 +48,24 @@ bool accepts(int i){
 static constexpr int MaxFlows=4096, MaxHops=262144, MaxSlots=1048576;
 struct Flow {int start, end, mode, interval, burst, target, sent, done, length, next; unsigned seed;};
 Flow flows[MaxFlows];
+struct FlagRule { int field,mod,mask,cmp,value,result; };
+std::map<int,std::vector<FlagRule>> flagRules;
+std::vector<unsigned char> slotFlag;
+int incomingFlag[Channels]{},packetFlag[MaxFlows]{};
+int generateFlag(int f){
+    auto it=flagRules.find(f);
+    if(it==flagRules.end())return flag[f];
+    auto &flow=flows[f];
+    for(auto &r:it->second){
+        if(!r.field)return r.result;
+        int x=r.field==1?flow.sent/flow.length+1:r.field==2?tick:flow.length;
+        if(r.mod)x%=r.mod;
+        if(r.mask)x&=r.mask;
+        int v=r.value;
+        if(r.cmp==0?x==v:r.cmp==1?x!=v:r.cmp==2?x<v:r.cmp==3?x<=v:r.cmp==4?x>v:x>=v)return r.result;
+    }
+    return 0;
+}
 int route[MaxHops], owner[MaxHops], slots[MaxSlots], base[Channels], head[Channels], pending[Channels];
 int nf, hops, storage, priority;
 int front(int i){return slots[base[i]+head[i]];}
@@ -110,7 +128,7 @@ bool possible(int i,int output){
 }
 int readArg(int type,int arg,int i,int f,int id){
     switch(type){
-      case 1:return flag[f];case 2:return src[f];case 3:return dst[f];
+      case 1:return slotFlag.empty()?flag[f]:slotFlag[base[i]+head[i]];case 2:return src[f];case 3:return dst[f];
       case 4:return id;case 5:return flows[f].length;case 6:return q[i].link;
       case 7:return vcOf[i];case 8:return tick;case 9:return valueOf(arg,i);
       case 10:return q[arg].capacity-q[arg].used;case 11:return available(arg);
@@ -269,6 +287,7 @@ void step(int period,int limit) {
                 if(reserved[out]!=(first?0:i+1)){d.reason="reserved";continue;}
                 if(!transfer(i,out))continue;
                 consume(a);pending[out]=pos;inSerial[out]=s;
+                if(!slotFlag.empty())incomingFlag[out]=slotFlag[base[i]+head[i]];
                 if(out>=physical)targetIn[out]=target;
                 if(first){targetLock[i]=target;if(nodeOf[i])decide(i,k,id,true);}
                 locked[i]=last?0:out+1;reserved[out]=last?0:i+1;
@@ -277,6 +296,7 @@ void step(int period,int limit) {
             else if(transfer(i,route[pos+1])){
                 int out=route[pos+1];
                 consume(a);pending[out]=pos+1;inSerial[out]=serial[base[i]+head[i]];
+                if(!slotFlag.empty())incomingFlag[out]=slotFlag[base[i]+head[i]];
             }
         }
         for(auto &m:merges)if(m.rotate&&q[m.out].pushed)
@@ -291,6 +311,10 @@ void step(int period,int limit) {
             bool due=!starting || (f.mode==1 ? int((f.seed>>8)%100)<f.interval : tick>=f.next);
             int i=route[f.start];
             if(due && (!programmed || reserved[i]==(starting?0:-k-1)) && grant(i)){
+                if(!slotFlag.empty()){
+                    if(starting)packetFlag[k]=generateFlag(k);
+                    incomingFlag[i]=packetFlag[k];
+                }
                 inSerial[i]=f.sent;
                 if(programmed)reserved[i]=(f.sent+1)%f.length?-k-1:0;
                 if(starting && f.mode==0)f.next=tick+f.interval;
@@ -337,6 +361,7 @@ void step(int period,int limit) {
         if(storage<=MaxSlots && a.pushed){
             int slot=base[i]+(head[i]+a.used)%a.capacity;
             slots[slot]=pending[i];serial[slot]=inSerial[i];
+            if(!slotFlag.empty())slotFlag[slot]=incomingFlag[i];
             if(programmed&&i>=physical)targetSlot[slot]=targetIn[i];
         }
         if(storage<=MaxSlots && a.taken)head[i]=(head[i]+1)%a.capacity;

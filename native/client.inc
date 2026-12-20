@@ -5,7 +5,7 @@
     const queues=plan.queues.map((q,i)=>{
       const [used,free,enqueued,dequeued,blockedCycles,stalled,ready,receiverHeld]=data.stats[i+1];
       return {...q,index:i,used,free,enqueued,dequeued,blockedCycles,stalled,readyNow:ready,
-        receiverHeld,headValid:used>0,flits:data.traceable?(data.buffers[i]||[]):null};
+        receiverHeld,headValid:used>0,flits:data.traceable?(data.buffers[i]||[]):null,flags:data.bufferFlags?.[i]||[]};
     });
     const doc={format:"noc-diagnostic-v1",reason,cycle,injected,delivered,idle,
       model,source:directed,settings,traceable:data.traceable,
