@@ -34,6 +34,9 @@
  #arch .props select,#arch .props input{width:100%}
  #arch .foot{display:flex;align-items:center;justify-content:space-between;padding:12px;gap:10px}
  #arch .foot button{white-space:nowrap}
+ #refresh-structures .mapping-records{max-height:48vh;overflow:auto}
+ #refresh-structures td:nth-child(3){white-space:normal;min-width:170px;overflow-wrap:anywhere}
+ #refresh-structures label{display:flex;align-items:center;gap:6px;cursor:pointer}
  @media(max-width:800px){#arch .work{grid-template-columns:1fr}#arch .palette{flex-direction:row;flex-wrap:wrap}#arch .sheet{height:40vh}}
  </style><div class="bar"><h2 id="arch-title"></h2><button id="arch-cancel">取消</button></div>
  <div class="actions" style="padding:10px"><select id="arch-mode"><option value="default">默认路由器</option><option value="custom">自定义内部结构</option></select>
@@ -52,8 +55,8 @@
    el.setAttribute("role",error?"alert":"status");
  }
  const name=i=>fixed(g.parts[i])?g.parts[i].type+" · "+label(g.parts[i]):"#"+(i+1)+" "+g.parts[i].type;
- function channels(type){
-   return model.links.filter(l=>(type==="Input"?l.to:l.from)===node.id).flatMap(l=>(isSingleChannel(l)?[null]:l.vc_ids).map(vc=>({link:l.id,vc})));
+ function channels(type,router=node){
+   return model.links.filter(l=>(type==="Input"?l.to:l.from)===router.id).flatMap(l=>(isSingleChannel(l)?[null]:l.vc_ids).map(vc=>({link:l.id,vc})));
  }
  const label=p=>p.link?p.link+" / "+(p.vc??"单通道"):"未绑定";
  function button(parent,s,fn){const b=document.createElement("button");b.textContent=s;b.onclick=fn;parent.append(b);return b;}
@@ -247,13 +250,14 @@
  }
  $("arch-clear").onclick=clear;
  const routeKey=(l,v)=>JSON.stringify([l,v??-1]);
- for(const before of [true,false])$(before?"arch-before":"arch-after").onclick=async()=>{
-   const rev=version,ins=channels("Input"),outs=channels("Output"),m=ins.length,n=outs.length;
-   if(!m||!n)return msg("模板需要至少一个输入和一个输出通道。");
-   let paths;
-   try{paths=await request("/check",{model,preview:node.id});}
-   catch(e){return msg(e.message);}
-   if(rev!==version||!dialog.open)return;
+ async function makeTemplate(router,before){
+   const ins=channels("Input",router),outs=channels("Output",router),m=ins.length,n=outs.length;
+   if(!m||!n)throw Error("模板需要至少一个输入和一个输出通道。");
+   const paths=await request("/check",{model,preview:router.id});
+   const g={enabled:true,parts:[],wires:[]};
+   const add=(type,x,y,p)=>g.parts.push({type,x,y,depth:4,...p})-1;
+   ins.forEach((p,i)=>add("Input",12,32+80*i,p));
+   outs.forEach((p,i)=>add("Output",656,32+80*i,p));
    const index=list=>new Map(list.map((p,i)=>[routeKey(p.link,p.vc),i]));
    const inputs=index(ins),outputs=index(outs),routes=ins.map(()=>new Set()),degree=outs.map(()=>0);
    for(const [a,x,b,y] of paths){
@@ -261,12 +265,11 @@
      if(!routes[i].has(j)){routes[i].add(j);degree[j]++;}
    }
    const pairs=degree.reduce((a,b)=>a+b,0);
-   if(!pairs)return msg("没有允许的路由，请先配置路由策略。");
+   if(!pairs)throw Error("没有允许的路由，请先配置路由策略。");
    const active=routes.filter(r=>r.size).length,used=degree.filter(Boolean).length;
    const fifos=before?active:pairs;
    const count=active+used+degree.filter(d=>d>1).length+routes.filter(r=>r.size>1).length+fifos;
-   if(count>64||count+pairs-active-used>256)return msg("模板超出组件或连线限制，请手动接线。");
-   if(!clear())return;
+   if(count>64||count+pairs-active-used>256)throw Error("模板超出组件或连线限制，请手动接线。");
    let branchIndex=0;
    const span=Math.max(m,n,fifos)*80;
    const row=(i,total)=>Math.round((i+.5)*span/total)-8;
@@ -286,11 +289,93 @@
        g.wires.push([branch,dest]);
      });
    }
-   pick=-1;draw();paper.parentElement.scrollTo(0,0);
    const inputLinks=new Set(ins.filter((p,i)=>routes[i].size).map(p=>p.link));
    const outputLinks=new Set(outs.filter((p,j)=>degree[j]).map(p=>p.link));
-   msg("已连接 "+inputLinks.size+" 个物理输入和 "+outputLinks.size+" 个物理输出，共 "+pairs+" 条通道路径、"+fifos+" 个 FIFO。保存后生效。");
+   return {graph:g,summary:"已连接 "+inputLinks.size+" 个物理输入和 "+outputLinks.size+" 个物理输出，共 "+pairs+" 条通道路径、"+fifos+" 个 FIFO。"};
+ }
+ for(const before of [true,false])$(before?"arch-before":"arch-after").onclick=async()=>{
+   const rev=version;
+   try{
+     const result=await makeTemplate(node,before);
+     if(rev!==version||!dialog.open||!clear())return;
+     g=result.graph;draw();paper.parentElement.scrollTo(0,0);
+     msg(result.summary+"保存后生效。");
+   }catch(e){if(rev===version)msg(e.message,true);}
  };
+ const refreshDialog=document.createElement("dialog");
+ refreshDialog.id="refresh-structures";
+ refreshDialog.style.width="min(840px,96vw)";
+ refreshDialog.innerHTML=`<div class="bar"><h2>刷新内部结构</h2><form method="dialog"><button>取消</button></form></div>
+ <div class="side"><p class="hint">默认结构自动跟随路由策略。仅列出已保存的自定义结构和草稿。请选择需要重建的节点。</p>
+ <div class="mapping-records"><table><thead><tr><th>节点</th><th>当前状态</th><th>校验结果</th><th>重建模板</th></tr></thead><tbody></tbody></table></div>
+ <p class="hint">重建会启用所选节点的新结构，替换手工布线和布局，内部 FIFO 深度设为 4。链路 VC 深度不变。应用后重置仿真。</p>
+ <div role="status"></div><button id="refresh-apply" class="primary" disabled>重建并应用所选结构</button></div>`;
+ document.body.append(refreshDialog);
+ const list=refreshDialog.querySelector("tbody"),feedback=refreshDialog.querySelector("[role=status]"),apply=$("refresh-apply");
+ let batchId=0;
+ const refreshButton=button($("connect").parentElement,"刷新内部结构",async()=>{
+   const id=++batchId,items=[];
+   const valid=()=>id===batchId&&refreshDialog.open;
+   list.replaceChildren();apply.disabled=true;feedback.textContent="正在检查…";
+   refreshDialog.showModal();
+   let mismatches=0;
+   for(const router of model.routers){
+     const graph=router.architecture;
+     if(router.kind!=="router"||!graph?.parts?.length)continue;
+     const row=list.insertRow(),box=document.createElement("input"),choice=document.createElement("select");
+     box.type="checkbox";box.disabled=true;
+     const label=document.createElement("label");label.append(box," "+router.id);row.insertCell().append(label);
+     row.insertCell().textContent=graph.enabled?"自定义":"草稿";
+     const status=row.insertCell();status.textContent="检查中…";
+     choice.add(new Option("先缓存再拆分","before"));choice.add(new Option("先拆分再缓存","after"));
+     choice.setAttribute("aria-label",router.id+" 重建模板");
+     choice.value=graph.wires.some(([a,b])=>graph.parts[a].type==="DEMUX"&&graph.parts[b].type==="FIFO")?"after":"before";
+     row.insertCell().append(choice);
+     try{
+       await request("/check",{model,id:router.id,graph});
+       status.textContent="与策略一致";
+     }catch(e){
+       status.textContent=e.message;status.style.color="#a4271c";mismatches++;
+       if(e.status!==400){feedback.textContent="检查失败，请稍后重试。";return;}
+     }
+     if(!valid())return;
+     items.push({router,box,choice,status});
+   }
+   if(!valid())return;
+   feedback.textContent=items.length?"已检查 "+items.length+" 个结构，"+mismatches+" 个未通过。":"所有路由器均使用默认结构，无需重建。";
+   const lock=busy=>{
+     for(const item of items)item.box.disabled=item.choice.disabled=busy;
+     apply.disabled=busy||!items.some(t=>t.box.checked);
+   };
+   for(const t of items)t.box.onchange=()=>lock(false);
+   lock(false);
+   apply.onclick=async()=>{
+     const selected=items.filter(t=>t.box.checked);
+     if(!selected.length||!confirm("确认替换并启用 "+selected.map(t=>t.router.id).join("、")+" 的内部结构？"))return;
+     lock(true);
+     const updates=[];
+     for(const {router,choice,status} of selected){
+       feedback.textContent="正在生成并校验 "+router.id;
+       try{
+         const {graph}=await makeTemplate(router,choice.value==="before");
+         if(!valid())return;
+         const used=new Set(graph.wires.flat());
+         const copy=subset(graph,(p,i)=>!fixed(p)||used.has(i));
+         await request("/check",{model,id:router.id,graph:copy});
+         if(!valid())return;
+         updates.push([router,copy]);
+       }catch(e){
+         if(!valid())return;
+         status.textContent=e.message;status.style.color="#a4271c";
+         feedback.textContent=router.id+" 重建失败，所有原结构均已保留。";lock(false);return;
+       }
+     }
+     for(const [router,graph] of updates)router.architecture=graph;
+     persist();renderDetails();refreshDialog.close();
+     say("已刷新并启用 "+updates.map(([r])=>r.id).join("、")+" 的内部结构。");
+   };
+ });
+ refreshButton.id="refresh-routers";
  const edit=button($("arch-cancel").parentElement,"编辑结构",()=>{dialog.close();openGraph(node,false);});
  const enable=button($("arch-cancel").parentElement,"启用此结构",()=>{
    if(!confirm("启用后将重置当前仿真。请使用端点流量重新运行。确定启用？"))return;
