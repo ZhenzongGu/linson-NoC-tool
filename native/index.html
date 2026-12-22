@@ -525,7 +525,13 @@ let hoveredLink;
 const stage = $("stage"), canvas = $("wires");
 const say = (text) => { $("status").textContent=text; };
 const routerAt = id => model.routers.find(node=>node.id===id);
-function persist(){ try{sessionStorage.setItem(storageKey,JSON.stringify(model));}catch{} window.dispatchEvent(new Event("topology-change")); }
+function neighbors(m,n){
+ const ids=new Set(m.links.flatMap(l=>l.from===n.id?[l.to]:l.to===n.id?[l.from]:[]));
+ return m.routers.filter(r=>r.kind==="router"&&ids.has(r.id));
+}
+function persist(){
+ for(const n of model.routers)if(n.coordinateRouter&&!neighbors(model,n).some(r=>r.id===n.coordinateRouter))delete n.coordinateRouter;
+ try{sessionStorage.setItem(storageKey,JSON.stringify(model));}catch{} window.dispatchEvent(new Event("topology-change")); }
 const blockedLinks=new Set();
 function nodeBox(router,width,height){
   const w=Math.min(router.width??48,width),h=Math.min(router.height??38,height);
@@ -539,30 +545,52 @@ function positionNode(node,router){
 function layoutLinks(nodes,links,width,height){
   const positions=new Map(nodes.map(node=>[node.id,nodeBox(node,width,height)]));
   const sides=new Map(), endpoints=new Map(), result=new Map();
-  function collect(link,id,other,source){
-    const a=positions.get(id),b=positions.get(other),dx=b.x-a.x,dy=b.y-a.y;
-    const verticalSide=Math.abs(dx)*(a.h+b.h)>=Math.abs(dy)*(a.w+b.w);
-    const sign=Math.sign(verticalSide?dx:dy)||1;
-    const key=JSON.stringify([id,verticalSide,sign]);
-    if(!sides.has(key))sides.set(key,[]);
-    // Projection orders neighbors, with opposite offsets for the two directions.
-    const bias=(source?1:-1)*(verticalSide?sign:-sign);
-    sides.get(key).push({link,a,verticalSide,sign,source,order:(verticalSide?b.y:b.x)+bias*5});
+  // Reserve matching lanes on both faces before placing diagonal connections.
+  const bundles=new Map();
+  function face(id,side,sign){
+    const key=JSON.stringify([id,side,sign]);
+    if(!sides.has(key)){
+      const box=positions.get(id),center=side?box.y:box.x;
+      sides.set(key,{center,radius:Math.max(1,(side?box.h:box.w)/2-5),used:[],count:0});
+    }
+    return sides.get(key);
   }
   for(const link of links){
-    const a=positions.get(link.from),b=positions.get(link.to);
-    endpoints.set(link,{});
-    collect(link,link.from,link.to,true);
-    collect(link,link.to,link.from,false);
+    const [u,v]=[link.from,link.to].sort(),key=JSON.stringify([u,v]);
+    if(!bundles.has(key)){
+      const a=positions.get(u),b=positions.get(v),dx=b.x-a.x,dy=b.y-a.y;
+      const side=Math.abs(dx)*(a.h+b.h)>=Math.abs(dy)*(a.w+b.w);
+      const sign=Math.sign(side?dx:dy)||1;
+      const f=face(u,side,sign),g=face(v,side,-sign);
+      bundles.set(key,{u,a,b,side,sign,f,g,delta:Math.abs(f.center-g.center),lanes:[]});
+    }
+    const pair=bundles.get(key);
+    pair.lanes.push(link);pair.f.count++;pair.g.count++;
   }
-  for(const group of sides.values()){
-    group.sort((a,b)=>a.order-b.order||a.link.id.localeCompare(b.link.id,"en",{numeric:true})||a.link.id.localeCompare(b.link.id));
-    group.forEach(({link,a,verticalSide,sign,source},index)=>{
-      const spacing=Math.min(15,((verticalSide?a.h:a.w)-10)/Math.max(1,group.length-1));
-      const offset=(index-(group.length-1)/2)*spacing;
-      const x=a.x+(verticalSide?sign*(a.w/2+3):offset);
-      const y=a.y+(verticalSide?offset:sign*(a.h/2+3));
-      endpoints.get(link)[source?"start":"end"]={x,y};
+  function reserve(f,target,n,step){
+    const half=(n-1)*step/2,limit=f.radius-half;
+    const candidates=[Math.max(f.center-limit,Math.min(f.center+limit,target))];
+    for(const x of f.used)candidates.push(x-half-step,x+half+step);
+    const center=candidates.filter(c=>Math.abs(c-f.center)<=limit+1e-6)
+      .sort((a,b)=>Math.abs(a-target)-Math.abs(b-target))
+      .find(c=>f.used.every(x=>Math.abs(x-c)>=half+step-1e-6));
+    return center??candidates[0];
+  }
+  for(const {u,a,b,side,sign,f,g,delta,lanes} of [...bundles.values()].sort((a,b)=>a.delta-b.delta)){
+    lanes.sort((x,y)=>(Number(x.from===u)-Number(y.from===u))*(side?sign:-sign)||
+      x.id.localeCompare(y.id,"en",{numeric:true})||x.id.localeCompare(y.id));
+    const n=lanes.length;
+    const step=Math.min(15,...[f,g].map(h=>h.radius/Math.max(1,h.count-1)));
+    const mid=(f.center+g.center)/2,aligned=delta<=Math.min(f.radius,g.radius);
+    const c=reserve(f,aligned?mid:f.center,n,step),d=reserve(g,aligned?mid:g.center,n,step);
+    function point(box,s,t){
+      return side?{x:box.x+s*(box.w/2+3),y:t}:{x:t,y:box.y+s*(box.h/2+3)};
+    }
+    lanes.forEach((link,i)=>{
+      const offset=(i-(n-1)/2)*step;
+      f.used.push(c+offset);g.used.push(d+offset);
+      const start=point(a,sign,c+offset),end=point(b,-sign,d+offset);
+      endpoints.set(link,link.from===u?{start,end}:{start:end,end:start});
     });
   }
   for(const [link,{start,end}] of endpoints){
@@ -777,7 +805,24 @@ for(const field of ["gridX","gridY"])$(field).onchange=()=>{
   say(n.id+" 已移动到 ("+n.gridX+", "+n.gridY+")");
 };
 for(const field of ["gridX","gridY"])$(field).onkeydown=e=>{if(e.key==="Enter")e.target.blur();};
+const binding=document.createElement("div");
+coords.append(binding);
+function showBinding(n){
+ binding.replaceChildren();
+ if(n?.kind!=="endpoint")return;
+ const title=document.createElement("h2");title.textContent="逻辑坐标";binding.append(title);
+ const options=neighbors(model,n);
+ for(const r of options){
+  const label=document.createElement("label"),box=document.createElement("input");
+  label.style.display="block";box.type="checkbox";box.style.width="auto";box.checked=n.coordinateRouter===r.id;
+  box.onchange=()=>{if(box.checked)n.coordinateRouter=r.id;else delete n.coordinateRouter;persist();showBinding(n);};
+  label.append(box," 跟随 "+r.id+" ("+r.gridX+", "+r.gridY+")");binding.append(label);
+ }
+ const note=document.createElement("div");note.className="hint";
+ note.textContent=options.length?"最多选一个，仅影响路由。未选时使用自身画布坐标。":"使用自身画布坐标。连接路由器后可选择跟随。";binding.append(note);
+}
 function renderDetails(){
+  showBinding(routerAt(selected));
   for(const field of ["gridX","gridY"])$(field).value=routerAt(selected)?.[field]??0;
   window.dispatchEvent(new Event("node-selection"));
   const router=routerAt(selected);
@@ -821,7 +866,7 @@ $("direction").onchange=()=>{
     if(!confirm("切换为无依赖将移除 "+mappingRouter.id+" 的全部 "+count+" 条依赖，确定继续？")){
       select.value=select.dataset.previous;return;
     }
-    mappingRouter.dependencies=[];drawMappings();
+    setRuleEdit(null);mappingRouter.dependencies=[];drawMappings();
   }
   $("mapping-status").textContent=$("mapping-status").dataset.hint;
   displayDirection(select.value);
@@ -848,6 +893,13 @@ function updateMappingVCs(){
   }
   updateMappingActions();
 }
+let editRule=null;
+const cancelRule=document.createElement("button");
+cancelRule.textContent="取消编辑";cancelRule.hidden=true;$("mapping-add").after(cancelRule);
+function setRuleEdit(rule){
+ editRule=rule;cancelRule.hidden=!rule;$("mapping-add").textContent=rule?"保存修改":"添加"+ruleName;
+}
+cancelRule.onclick=()=>{setRuleEdit(null);updateMappingVCs();};
 function drawMappings(){
   const list=$("mapping-list");
   list.replaceChildren();
@@ -864,10 +916,18 @@ function drawMappings(){
     }
     const remove=document.createElement("button");remove.textContent="移除";
     remove.setAttribute("aria-label","移除 "+input.id+" 与 "+output.id+" 的"+ruleName);
-    remove.onclick=()=>{mappingRouter[ruleField]=mappingRouter[ruleField].filter(item=>item!==rule);if(!dependency)persist();drawMappings();$("mapping-status").textContent="已移除"+ruleName;
+    remove.onclick=()=>{if(editRule===rule)setRuleEdit(null);mappingRouter[ruleField]=mappingRouter[ruleField].filter(item=>item!==rule);if(!dependency)persist();drawMappings();$("mapping-status").textContent="已移除"+ruleName;
       if(dependency&&!mappingRouter.dependencies.length)displayDirection("none");
     };
-    row.insertCell().append(remove);
+    const edit=document.createElement("button");edit.textContent="编辑";
+    edit.onclick=()=>{
+      if(dependency)displayDirection(rule.direction);
+      $("mapping-in").value=rule.from_link;$("mapping-out").value=rule.to_link;updateMappingVCs();
+      $("mapping-in-vc").value=rule.in_vc??"single";$("mapping-out-vc").value=rule.out_vc??"single";
+      setRuleEdit(rule);updateMappingActions();$("mapping-in").focus();
+    };
+    row.ondblclick=e=>{if(!e.target.closest("button"))edit.click();};
+    row.insertCell().append(edit,remove);
   }
   if(!list.children.length){const empty=list.insertRow().insertCell();empty.colSpan=dependency?6:5;empty.className="hint";empty.textContent="暂无"+ruleName;}
 }
@@ -881,7 +941,7 @@ function openMappings(router,dependency=false){
   $("mapping-add").textContent="添加"+ruleName;
   displayDirection(router.dependencies?.[0]?.direction??"none");
   if(!dependency)$("rule-help").textContent=mappingHelp+" 自动模式下，手动规则优先。严格静态模式仅使用表中规则。"+(router.architecture?.enabled?" 修改规则不会改动自定义结构，请检查内部接线。":"");
-  mappingRouter=router;
+  mappingRouter=router;setRuleEdit(null);
   inputs=model.links.filter(link=>link.to===router.id);
   outputs=model.links.filter(link=>link.from===router.id);
   const title=dependency?"输入输出依赖":"VC 转换";
@@ -909,8 +969,8 @@ $("mapping-add").onclick=()=>{
     to_link:$("mapping-out").value,out_vc:selectedChannel($("mapping-out-vc"))};
   if(ruleField==="dependencies")rule.direction=$("direction").value;
   const rules=mappingRouter[ruleField]??=[];
-  if(rules.some(item=>mappingKey(item)===mappingKey(rule)&&(ruleField==="vc_mappings"||item.direction===rule.direction))){$("mapping-status").textContent="这条"+ruleName+"已经存在";return;}
-  rules.push(rule);if(ruleField==="vc_mappings")persist();drawMappings();$("mapping-status").textContent="已添加"+ruleName;
+  if(rules.some(item=>item!==editRule&&mappingKey(item)===mappingKey(rule)&&(ruleField==="vc_mappings"||item.direction===rule.direction))){$("mapping-status").textContent="这条"+ruleName+"已经存在";return;}
+  const action=editRule?"已修改":"已添加";if(editRule)Object.assign(editRule,rule);else rules.push(rule);setRuleEdit(null);if(ruleField==="vc_mappings")persist();drawMappings();$("mapping-status").textContent=action+ruleName;
 };
 function setVCNote(link,id,note){
   if(note){link.vc_notes??={};link.vc_notes[id]=note;}
@@ -1180,8 +1240,8 @@ render();
 <tr><td>cycle</td><td>当前仿真周期，从 0 开始。包头等待期间可能跨越多个周期。</td></tr>
 <tr><th colspan="2">画布逻辑坐标 · 初始页左下角为原点，向右为正 X，向上为正 Y</th></tr>
 <tr><td>node.x / node.y</td><td>当前路由器的横、纵坐标。</td></tr>
-<tr><td>pkt.src.x / pkt.src.y</td><td>源端点的横、纵坐标。</td></tr>
-<tr><td>pkt.dst.x / pkt.dst.y</td><td>目的端点的横、纵坐标。如 pkt.dst.x &gt; node.x 表示目的端点在右侧。</td></tr>
+<tr><td>pkt.src.x / pkt.src.y</td><td>源端点的逻辑坐标，勾选跟随后使用所选路由器的画布坐标。</td></tr>
+<tr><td>pkt.dst.x / pkt.dst.y</td><td>目的端点的逻辑坐标，跟随规则同源端点。如 pkt.dst.x &gt; node.x 表示目的端点在右侧。</td></tr>
 <tr><th colspan="2">输出查询与选路 · 参数为当前节点的输出链路、输出 VC</th></tr>
 <tr><td>credit("L2", 1)</td><td>该输出对应的下游输入队列剩余空间，单位为 Flit。只计算指定 VC。</td></tr>
 <tr><td>ready("L6", single)</td><td>队列有空位且链路未被共享反压阻塞时返回 1，否则为 0。仍需参与仲裁。</td></tr>

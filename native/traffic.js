@@ -48,7 +48,7 @@ function trafficRows(topology){
     cancel.hidden=!t;
   }
   const cancel=document.createElement("button");
-  cancel.textContent="改为新增";cancel.hidden=true;cancel.onclick=()=>selectFlow(null);
+  cancel.textContent="改为新增";cancel.hidden=true;cancel.onclick=()=>{selectFlow(null);draw()};
   $("traffic-add").after(cancel);
   $("src-port").addEventListener("change",()=>selectFlow(null));
   const port=side=>routerAt($(side+"-port").value);
@@ -76,7 +76,9 @@ function trafficRows(topology){
       for(const value of [portName(l,t.source_vc),portName(routerAt(t.destination),t.destination_vc),fieldSummary(flowFields(t)),type,t.packets,t.length])row.insertCell().textContent=value;
       row.cells[2].style.whiteSpace="normal";row.cells[2].title=JSON.stringify(flowFields(t));
       const ops=row.insertCell();
-      for(const op of ["载入","删除"]){
+      row.ondblclick=e=>{if(!e.target.closest("button"))ops.firstChild.click();};
+      if(editing===t)row.style.background="#d9f5ed";
+      for(const op of ["编辑","删除"]){
         const b=document.createElement("button");b.textContent=op;ops.append(b);
         b.onclick=()=>{
           if(op==="删除"){if(editing===t)selectFlow(null);l.traffic=l.traffic.filter(x=>x!==t);persist();draw();msg("已删除流量");return;}
@@ -85,7 +87,7 @@ function trafficRows(topology){
           }
           selectFlow(t);loadFields(t);$("pattern").value=t.pattern;$("pattern").onchange();
           $("pace").value=t.pace;$("burst-size").value=t.burst;$("packets").value=t.packets;$("packet-size").value=t.length;
-          msg("保存修改会更新当前记录。要复制为另一条流，请点击「改为新增」。");
+          draw();$("packets").focus();msg("保存修改会更新当前记录。要复制为另一条流，请点击「改为新增」。");
         };
       }
     }

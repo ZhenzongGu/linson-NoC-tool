@@ -18,5 +18,5 @@ export NOC_TLS_KEY=/path/to/server.key
 ## SHA-256
 
 ```
-f267f542c18d0bcdadcede8010ab201fa1bfcf7e900267ead82281e54972dd64  noc-tool-https
+1e61704cb9808ddc95566b159c9224af3e279a5dd63bd247f58a1c0e560eda81  noc-tool-https
 ```

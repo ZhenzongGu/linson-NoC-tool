@@ -268,6 +268,14 @@ struct Run {
                 if(n.contains("receive"))receiver(nodes.at(id)+1,n.at("receive"));
             }
         }
+        for(auto& n:ns)if(n.contains("coordinateRouter")){
+            string e=n.at("id"),r=n.at("coordinateRouter");
+            require(endpoints.count(e)&&nodes.count(r)&&!endpoints.count(r));
+            require(std::any_of(ls.begin(),ls.end(),[&](const auto& l){
+                return (l.at("from")==e&&l.at("to")==r)||(l.at("from")==r&&l.at("to")==e);
+            }));
+            for(int axis=0;axis<2;++axis)k.xy[nodes.at(e)][axis]=k.xy[nodes.at(r)][axis];
+        }
         for(auto& l:ls){
             string id=l.at("id"),a=l.at("from"),b=l.at("to");
             require(id.size()<=32&&!links.count(id)&&a!=b&&nodes.count(a)&&nodes.count(b));
