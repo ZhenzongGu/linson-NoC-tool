@@ -582,7 +582,13 @@ function layoutLinks(nodes,links,width,height){
     const n=lanes.length;
     const step=Math.min(15,...[f,g].map(h=>h.radius/Math.max(1,h.count-1)));
     const mid=(f.center+g.center)/2,aligned=delta<=Math.min(f.radius,g.radius);
-    const c=reserve(f,aligned?mid:f.center,n,step),d=reserve(g,aligned?mid:g.center,n,step);
+    // On a shared face, bias diagonal lanes toward the neighbor's projection.
+    function target(face,other){
+      if(aligned)return mid;
+      if(face.count===n)return face.center;
+      return face.center+Math.sign(other.center-face.center)*step;
+    }
+    const c=reserve(f,target(f,g),n,step),d=reserve(g,target(g,f),n,step);
     function point(box,s,t){
       return side?{x:box.x+s*(box.w/2+3),y:t}:{x:t,y:box.y+s*(box.h/2+3)};
     }
